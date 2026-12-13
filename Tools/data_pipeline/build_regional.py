@@ -25,7 +25,7 @@ from acquire_sources import (
     read_json, require, staging_root, storage_preflight,
 )
 from validate_sources import validate_source
-from regional_acceptance import image_placement, stitched_mesh, survey_comparison, verify_mesh
+from regional_acceptance import cuzk_height_crs, image_placement, stitched_mesh, survey_comparison, verify_mesh
 from acquire_regional_evidence import (
     EVIDENCE_MANIFEST, acquisition_manifest, evidence_root, manifest_digest, verify as verify_evidence,
 )
@@ -206,16 +206,7 @@ def official_transform(grid_root):
 def normalize_height(source, destination, role):
     with rasterio.open(source) as dataset:
         require(dataset.count == 1 and dataset.dtypes[0] == "float32", "Expected float32 height TIFF")
-        # CUZK ImageServer exports carry the correct authority, units and axes
-        # in LOCAL_CS rather than a projected WKT. Accept only that exact known
-        # representation; an arbitrary local or missing CRS is not EPSG:5514.
-        export_crs = rasterio.crs.CRS.from_wkt(
-            'LOCAL_CS["S-JTSK / Krovak East North",'
-            'UNIT["metre",1,AUTHORITY["EPSG","9001"]],'
-            'AXIS["Easting",EAST],AXIS["Northing",NORTH],'
-            'AUTHORITY["EPSG","5514"]]')
-        require(dataset.crs and (dataset.crs.to_authority() == ("EPSG", "5514") or
-                dataset.crs.to_wkt() == export_crs.to_wkt()),
+        require(cuzk_height_crs(dataset.crs),
                 "Source height authority must be EPSG:5514 or the known CUZK export WKT")
         require(dataset.transform.a > 0 and dataset.transform.e < 0 and
                 dataset.transform.b == dataset.transform.d == 0, "Unsupported height raster axes")

@@ -25,4 +25,7 @@ __pycache__/
 *.pyc
 /unreal/cesium-request-cache.sqlite*
 /unreal/Content/CesiumSettings/
+# Package-bound terrain and detail previews are installed from private project data.
+/unreal/Content/Flying/Regional/
+/unreal/Content/Flying/RegionalPreview/
 /.ddc/

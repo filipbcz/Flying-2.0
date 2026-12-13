@@ -8,6 +8,16 @@ from rasterio.transform import from_bounds
 from acquire_sources import digest_file, read_json, require
 
 
+def cuzk_height_crs(crs):
+    # The ImageServer also emits this exact local WKT with the 5514 authority.
+    export_crs = rasterio.crs.CRS.from_wkt(
+        'LOCAL_CS["S-JTSK / Krovak East North",'
+        'UNIT["metre",1,AUTHORITY["EPSG","9001"]],'
+        'AXIS["Easting",EAST],AXIS["Northing",NORTH],'
+        'AUTHORITY["EPSG","5514"]]')
+    return crs is not None and (crs.to_authority() == ('EPSG', '5514') or crs.to_wkt() == export_crs.to_wkt())
+
+
 def stitched_mesh(rows, columns, heights, normals, affine):
     """Keep every source sample on the perimeter at every LOD.
 

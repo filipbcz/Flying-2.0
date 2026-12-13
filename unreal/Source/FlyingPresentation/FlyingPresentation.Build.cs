@@ -26,7 +26,8 @@ public class FlyingPresentation : ModuleRules
             "Json",
             "JsonUtilities",
             "Projects",
-            "SQLiteCore"
+            "SQLiteCore",
+            "AssetRegistry"
         });
 
         string RepositoryRoot = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", ".."));

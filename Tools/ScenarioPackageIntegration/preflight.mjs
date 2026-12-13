@@ -21,14 +21,14 @@ const plugin = read(cesium);
 assert.equal(plugin.VersionName, '2.29.1');
 const project = read('unreal/Flying.uproject');
 assert(project.Plugins.some(entry => entry.Name === 'CesiumForUnreal' && entry.Enabled));
-const installed = '.forgemind-tmp/managed/regional-airport-navigation';
+const installed = path.resolve(process.argv[5] ?? '.forgemind-tmp/managed/regional-airport-navigation');
 const manifest = read(installed + '/install-manifest.json');
 assert.equal(manifest.runtimeNetworkRequired, false);
 const report = { schemaVersion: 'flying.scenario-package-preflight.v1', status: 'pass',
   recordedAtUtc: new Date().toISOString(), checkout: root,
   canonicalBaselineBuildId: baseline.buildId, startupAssets: artifacts,
   engine: version, cesium: plugin.VersionName,
-  installedPackage: { dataRoot: path.resolve('.forgemind-tmp/managed'), relativePackage: path.basename(installed),
+  installedPackage: { dataRoot: path.dirname(installed), relativePackage: path.basename(installed),
     id: manifest.regionId, version: manifest.version, manifestSha256: digest(installed + '/install-manifest.json') },
   scope: 'Current-session compatibility and canonical startup-asset integrity, not Shipping acceptance' };
 fs.mkdirSync(output, { recursive: true });
