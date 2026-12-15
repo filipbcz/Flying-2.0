@@ -27,6 +27,9 @@ public class FlyingPresentation : ModuleRules
             "JsonUtilities",
             "Projects",
             "SQLiteCore",
+            "InputCore",
+            "Slate",
+            "SlateCore",
             "AssetRegistry"
         });
 
@@ -34,6 +37,21 @@ public class FlyingPresentation : ModuleRules
         PrivateIncludePaths.Add(Path.Combine(RepositoryRoot, "core_sim", "include"));
         PrivateIncludePaths.Add(Path.Combine(RepositoryRoot, "geo_terrain", "include"));
 
+        if (Target.Platform == UnrealTargetPlatform.Win64)
+        {
+            PublicSystemLibraries.Add("winhttp.lib");
+        }
+        if (Target.Type == TargetType.Game)
+        {
+            string CatalogRoot = Path.Combine(RepositoryRoot, "unreal", "Config", "Locations");
+            if (File.Exists(Path.Combine(CatalogRoot, "catalog.json")))
+            {
+                RuntimeDependencies.Add("$(ProjectDir)/Config/Locations/...", StagedFileType.NonUFS);
+            }
+            RuntimeDependencies.Add("$(ProjectDir)/core_sim/aircraft/flying_trainer_one/aircraft-config.json",
+                Path.Combine(RepositoryRoot, "core_sim", "aircraft", "flying_trainer_one", "aircraft-config.json"),
+                StagedFileType.NonUFS);
+        }
         PrivateDefinitions.Add("FLYING_PRESENTATION_OFFLINE_ONLY=1");
     }
 }

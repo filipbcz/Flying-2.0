@@ -1,0 +1,479 @@
+#include "FlyingLocationMenu.h"
+#include "SFlyingLocationBrowser.h"
+#include "Async/Async.h"
+#include "CesiumGeoreference.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "FlyingCoreSimAircraftActor.h"
+#include "FlyingCoreSimComponent.h"
+#include "FlyingInstalledPackageLibrary.h"
+#include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInterface.h"
+#include "ProceduralMeshComponent.h"
+#include "UObject/ConstructorHelpers.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Text/STextBlock.h"
+#include "flying/geo_terrain/geodesy.hpp"
+
+using namespace flying::locations;
+
+namespace
+{
+struct FLoadResult
+{
+  std::shared_ptr<Catalog> Data;
+  FString Status;
+};
+struct FCellMesh
+{
+  TArray<FVector> Vertices, Normals;
+  TArray<FColor> Colors;
+  TArray<int32> Indices;
+  FString Error;
+};
+
+FLoadResult ReadLocations(const FString& Index, const FString& Root)
+{
+  try
+  {
+    auto Data = std::make_shared<Catalog>(Catalog::load(*Index, *Root));
+    UE_LOG(LogTemp, Display, TEXT("Location menu: %d airports, %d installed cells"), int32(Data->locations.size()),
+           int32(Data->installed.size()));
+    return {Data, TEXT("Kolečko myši přiblíží mapu. Tažením ji posunete.     •     Terén a ortofoto © ČÚZK")};
+  }
+  catch (const std::exception& Error)
+  {
+    UE_LOG(LogTemp, Warning, TEXT("Cannot load %s: %s"), *Index, UTF8_TO_TCHAR(Error.what()));
+    return {nullptr, TEXT("Katalog nelze načíst. Zkontrolujte soubor ") + Index};
+  }
+}
+
+FLoadResult InstallLocations(std::shared_ptr<const Catalog> Data, Plan Request, std::shared_ptr<Transfer> Progress)
+{
+  auto Next = std::make_shared<Catalog>(*Data);
+  FString Status = TEXT("Lokalita je připravená k letu offline.");
+  bool bInstalled = false;
+  try
+  {
+    Data->install(Request, *Progress);
+    bInstalled = true;
+  }
+  catch (const std::exception& Error)
+  {
+    Status = Progress->cancel ? TEXT("Stahování pozastaveno. Pokračujte tlačítkem pro stažení.")
+                              : TEXT("Instalace se nezdařila. Zkuste ji zopakovat. ");
+    if (!Progress->cancel)
+      Status += UTF8_TO_TCHAR(Error.what());
+  }
+  try
+  {
+    Next->scan();
+    if (bInstalled)
+    {
+      for (const auto& Item : Next->locations)
+        if (Request.packages.contains(Item.package) && Item.starts.empty())
+          Status = TEXT("Lokalitu nelze spustit. Zkontrolujte data a zopakujte instalaci.");
+    }
+    UE_LOG(LogTemp, Display, TEXT("Location installation: %s (%d cells)"), *Status, int32(Next->installed.size()));
+    return {Next, Status};
+  }
+  catch (const std::exception& Error)
+  {
+    return {nullptr, UTF8_TO_TCHAR(Error.what())};
+  }
+}
+
+FCellMesh MakeTile(const Catalog& Data, Cell Key, FMatrix EcefToWorld)
+{
+  FCellMesh Mesh;
+  try
+  {
+    const auto Samples = Data.read_tile(Key);
+    constexpr int32 Side = intervals + 1;
+    Mesh.Vertices.Reserve(Side * Side);
+    Mesh.Colors.Reserve(Side * Side);
+    Mesh.Indices.Reserve(intervals * intervals * 6);
+    Mesh.Normals.Reserve(Side * Side);
+    for (int32 Row = 0; Row < Side; ++Row)
+    {
+      for (int32 Col = 0; Col < Side; ++Col)
+      {
+        const int32 Index = Row * Side + Col;
+        const auto& Vertex = Samples[Index];
+        const double Lat = double(Key.second * intervals + Row) / (rows * intervals);
+        const double Lon = double(Key.first * intervals + Col) / (columns * intervals);
+        using namespace flying::geo_terrain;
+        const auto Position =
+            geodetic_to_ecef(make_geodetic_degrees(Lat, Lon, EllipsoidalHeight{Vertex.height})).meters;
+        Mesh.Vertices.Add(FVector(EcefToWorld.TransformPosition(FVector(Position.x, Position.y, Position.z))));
+        Mesh.Colors.Add(FColor(Vertex.red, Vertex.green, Vertex.blue, 255));
+        if (Row < intervals && Col < intervals)
+          Mesh.Indices.Append({Index, Index + 1, Index + Side, Index + 1, Index + Side + 1, Index + Side});
+      }
+    }
+    for (int32 I = 0; I < Side * Side; ++I)
+    {
+      const auto& V = Mesh.Vertices;
+      const FVector East = V[I + (I % Side < intervals)] - V[I - (I % Side > 0)];
+      const FVector North = V[I + (I / Side < intervals ? Side : 0)] - V[I - (I >= Side ? Side : 0)];
+      Mesh.Normals.Add(FVector::CrossProduct(North, East).GetSafeNormal());
+    }
+  }
+  catch (const std::exception& Error)
+  {
+    Mesh.Error = UTF8_TO_TCHAR(Error.what());
+  }
+  return Mesh;
+}
+} // namespace
+
+struct FLocationSession
+{
+  std::shared_ptr<const Catalog> Data;
+  std::shared_ptr<Transfer> Progress;
+  uint64 Bytes = 0;
+  TFuture<FLoadResult> Loading;
+  std::map<Cell, TFuture<FCellMesh>> Pending;
+  std::map<Cell, UProceduralMeshComponent*> Loaded;
+  bool bReady = false;
+  FString ReturnMessage;
+  TSharedPtr<SWidget> BoundaryNotice;
+};
+
+AFlyingLocationMenu::AFlyingLocationMenu()
+{
+  PrimaryActorTick.bCanEverTick = true;
+  PrimaryActorTick.TickGroup = TG_PostUpdateWork;
+  RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("FlightTiles"));
+  static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(
+      TEXT("/Game/Flying/Materials/M_OfflineVertexColor.M_OfflineVertexColor"));
+  TerrainMaterial = Material.Object;
+}
+
+void AFlyingLocationMenu::Open()
+{
+  auto* Player = GetWorld()->GetFirstPlayerController();
+  if (!Player || !GetWorld()->GetGameViewport())
+    return;
+  if (!Session)
+    Session = MakeShared<FLocationSession>();
+  SAssignNew(Browser, SFlyingLocationBrowser)
+      .OnLaunch_UObject(this, &AFlyingLocationMenu::StartFlight)
+      .OnPause_Lambda(
+          [State = Session]
+          {
+            if (State->Progress)
+              State->Progress->cancel = true;
+          })
+      .OnPrepare_Lambda(
+          [State = Session](Plan Request)
+          {
+            if (State->Loading.IsValid())
+              return;
+            State->Progress = std::make_shared<Transfer>();
+            State->Bytes = Request.bytes;
+            State->Loading = Async(EAsyncExecution::ThreadPool,
+                                   [Data = State->Data, Request = MoveTemp(Request), Progress = State->Progress]
+                                   { return InstallLocations(Data, Request, Progress); });
+          });
+  GetWorld()->GetGameViewport()->AddViewportWidgetContent(Browser.ToSharedRef(), 100);
+  Player->bShowMouseCursor = true;
+  Player->SetInputMode(FInputModeUIOnly().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+  FString Index = FPaths::ProjectConfigDir() / TEXT("Locations/catalog.json");
+#if !UE_BUILD_SHIPPING
+  if (!FPaths::FileExists(Index))
+    Index = FPaths::ProjectSavedDir() / TEXT("Flying/Locations/catalog.json");
+  FParse::Value(FCommandLine::Get(), TEXT("FlightCatalog="), Index);
+#endif
+  Index = FPaths::ConvertRelativePathToFull(Index);
+  FString Root = FPlatformMisc::GetEnvironmentVariable(TEXT("FLYING_DATA_ROOT"));
+  if (Root.IsEmpty())
+    Root = FPaths::ProjectSavedDir() / TEXT("Flying");
+  Root = FPaths::ConvertRelativePathToFull(Root / TEXT("Locations/installed"));
+  Session->Loading = Async(EAsyncExecution::ThreadPool, [Index, Root] { return ReadLocations(Index, Root); });
+}
+
+void AFlyingLocationMenu::Close()
+{
+  if (Browser && GetWorld()->GetGameViewport())
+    GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Browser.ToSharedRef());
+  Browser.Reset();
+  if (Session && Session->BoundaryNotice && GetWorld()->GetGameViewport())
+  {
+    GetWorld()->GetGameViewport()->RemoveViewportWidgetContent(Session->BoundaryNotice.ToSharedRef());
+    Session->BoundaryNotice.Reset();
+  }
+}
+
+void AFlyingLocationMenu::Tick(float DeltaSeconds)
+{
+  Super::Tick(DeltaSeconds);
+  if (Aircraft)
+  {
+    auto* Player = GetWorld()->GetFirstPlayerController();
+    if (Player && Player->WasInputKeyJustPressed(EKeys::M))
+      ReturnToMenu();
+    else
+      Stream();
+    return;
+  }
+  if (!Browser)
+    Open();
+  if (!Browser || !Session->Loading.IsValid())
+    return;
+  if (Session->Loading.IsReady())
+  {
+    auto Result = Session->Loading.Get();
+    Session->Loading.Reset();
+    Session->Progress.reset();
+    Session->Data = Result.Data;
+    Browser->Refresh(Session->Data, Session->ReturnMessage.IsEmpty() ? Result.Status : Session->ReturnMessage);
+    Session->ReturnMessage.Reset();
+  }
+  else if (Session->Progress)
+  {
+    const double Fraction = double(Session->Progress->completed.load()) / FMath::Max<uint64>(Session->Bytes, 1);
+    Browser->Status(FString::Printf(TEXT("Stahuji a ověřuji data   ·   %.0f %%"), Fraction * 100), true);
+  }
+}
+
+void AFlyingLocationMenu::StartFlight(int32 Airport, int32 Start, int32 Mode, int32 Destination)
+{
+  if (Session->Loading.IsValid() || !Session->Data || !Browser)
+    return;
+  const auto Data = Session->Data;
+  const auto& Item = Data->locations.at(Airport);
+  const auto& Point = Item.starts.at(Start);
+  FString Reason;
+  auto* Geo = ACesiumGeoreference::GetDefaultGeoreference(this);
+  auto* Player = GetWorld()->GetFirstPlayerController();
+  if (!Geo || !TerrainMaterial || !Player)
+  {
+    Browser->Status(TEXT("Chybí georeference, materiál nebo ovladač hráče."), false);
+    return;
+  }
+  auto& Runtime = flying::core_sim::selected_package_runtime();
+  if (!UFlyingInstalledPackageLibrary::SelectInstalledPackage(
+          Data->root.c_str(), UTF8_TO_TCHAR(Item.package.c_str()), UTF8_TO_TCHAR(Item.package.c_str()), Reason))
+  {
+    Browser->Status(Reason, false);
+    return;
+  }
+  Runtime.set_terrain_elevation_provider(
+      [Data, Hash = Item.package](const auto& Config, double Lat, double Lon) -> std::optional<double>
+      {
+        if (Config.manifest_sha256 != Hash)
+          return {};
+        return Data->elevation({Lon, Lat});
+      });
+  FFlyingScenarioSelection Selection;
+  Selection.LocationId = FName(UTF8_TO_TCHAR(Point.location_id.c_str()));
+  Selection.StartMode = static_cast<EFlyingScenarioStartMode>(Mode);
+  if (!UFlyingInstalledPackageLibrary::BindSelection(Selection, Reason))
+  {
+    Browser->Status(Reason, false);
+    return;
+  }
+  Aircraft = GetWorld()->SpawnActorDeferred<AFlyingCoreSimAircraftActor>(
+      AFlyingCoreSimAircraftActor::StaticClass(), FTransform::Identity, nullptr, nullptr,
+      ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+  if (!Aircraft)
+  {
+    Browser->Status(TEXT("Letadlo nelze vytvořit."), false);
+    return;
+  }
+  auto* Sim = Aircraft->FindComponentByClass<UFlyingCoreSimComponent>();
+  Sim->bAutoAdvance = false;
+  Sim->InitialScenario = Selection;
+  Sim->bUseScenarioSelectionOnBeginPlay = true;
+  Aircraft->FinishSpawning(FTransform::Identity);
+  if (Sim->GetCurrentSnapshot().bValid && Destination >= 0 &&
+      Selection.StartMode == EFlyingScenarioStartMode::Airborne)
+  {
+    const auto& Target = Data->locations.at(Destination).point;
+    const double DeltaLon = FMath::DegreesToRadians(Target.lon - Point.longitude_deg);
+    const double Lat = FMath::DegreesToRadians(Point.latitude_deg);
+    const double TargetLat = FMath::DegreesToRadians(Target.lat);
+    const double East = FMath::Sin(DeltaLon) * FMath::Cos(TargetLat);
+    const double North =
+        FMath::Cos(Lat) * FMath::Sin(TargetLat) - FMath::Sin(Lat) * FMath::Cos(TargetLat) * FMath::Cos(DeltaLon);
+    const double Bearing = FRotator::ClampAxis(FMath::RadiansToDegrees(FMath::Atan2(East, North)));
+    Sim->StartScenarioAtPosition(Point.latitude_deg, Point.longitude_deg, Point.elevation_m + 450., Bearing,
+                                 Selection.StartMode);
+  }
+  if (!Sim->GetCurrentSnapshot().bValid)
+  {
+    Browser->Status(Sim->LastTelemetryStatus, false);
+    Aircraft->Destroy();
+    Aircraft = nullptr;
+    return;
+  }
+  Geo->SetOriginLongitudeLatitudeHeight(FVector(Point.longitude_deg, Point.latitude_deg, Point.elevation_m));
+  Aircraft->UpdatePresentationFromCoreSim();
+  Aircraft->SetCockpitCameraMode(EFlyingCockpitCameraMode::ExteriorOrbit);
+  Player->bAutoManageActiveCameraTarget = false;
+  if (APawn* Pawn = Player->GetPawn())
+  {
+    Pawn->SetActorHiddenInGame(true);
+    Pawn->DisableInput(Player);
+    Pawn->SetActorEnableCollision(false);
+  }
+  Player->SetViewTarget(Aircraft);
+  Session->bReady = false;
+  Browser->Status(TEXT("Načítám terén v okolí startu…"), false);
+  Browser->SetEnabled(false);
+  UE_LOG(LogTemp, Display, TEXT("Preparing location flight %s"), *Selection.LocationId.ToString());
+}
+
+void AFlyingLocationMenu::Stream()
+{
+  auto* Sim = Aircraft->FindComponentByClass<UFlyingCoreSimComponent>();
+  const auto& Snapshot = Sim->GetCurrentSnapshot();
+  auto* Geo = ACesiumGeoreference::GetDefaultGeoreference(this);
+  if (!Geo || !Snapshot.bValid)
+  {
+    ReturnToMenu();
+    return;
+  }
+  const auto At = [&](double Seconds)
+  {
+    const FVector P = Geo->TransformUnrealPositionToLongitudeLatitudeHeight(
+        Geo->TransformEarthCenteredEarthFixedPositionToUnreal(Snapshot.EcefPositionMeters +
+                                                              Snapshot.EcefVelocityMetersPerSecond * Seconds));
+    return Position{P.X, P.Y};
+  };
+  const Position Here = At(0);
+  const auto Key = Here.cell();
+  const auto& Data = *Session->Data;
+  if (!Data.installed.contains(Key))
+  {
+    ReturnToMenu();
+    Session->ReturnMessage = TEXT("Let dosáhl hranice nainstalovaného terénu.");
+    return;
+  }
+  if (Session->BoundaryNotice)
+    Session->BoundaryNotice->SetVisibility(Data.covered(Here, At(45)) ? EVisibility::Collapsed
+                                                                      : EVisibility::HitTestInvisible);
+
+  const auto Ahead = At(25).cell();
+  const auto Distance = [](Cell A, Cell B)
+  { return FMath::Max(FMath::Abs(A.first - B.first), FMath::Abs(A.second - B.second)); };
+  auto& Loaded = Session->Loaded;
+  auto& Pending = Session->Pending;
+  for (auto It = Loaded.begin(); It != Loaded.end();)
+  {
+    if (Distance(It->first, Key) > 7 && Distance(It->first, Ahead) > 7)
+    {
+      It->second->DestroyComponent();
+      It = Loaded.erase(It);
+    }
+    else
+      ++It;
+  }
+  // Limit component registration to one cell per frame, even after an I/O burst.
+  for (auto It = Pending.begin(); It != Pending.end(); ++It)
+  {
+    if (!It->second.IsReady())
+      continue;
+    FCellMesh Mesh = It->second.Get();
+    const Cell Ready = It->first;
+    Pending.erase(It);
+    if (!Mesh.Error.IsEmpty())
+    {
+      ReturnToMenu();
+      Session->ReturnMessage = Mesh.Error;
+      return;
+    }
+    auto* Part = NewObject<UProceduralMeshComponent>(this);
+    Part->SetupAttachment(RootComponent);
+    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Part->SetCanEverAffectNavigation(false);
+    Part->SetCastShadow(false);
+    Part->SetMaterial(0, TerrainMaterial);
+    Part->CreateMeshSection(0, Mesh.Vertices, Mesh.Indices, Mesh.Normals, {}, Mesh.Colors, {}, false);
+    Part->RegisterComponent();
+    Loaded.emplace(Ready, Part);
+    break;
+  }
+  bool NearReady = true;
+  const auto Transform = Geo->ComputeEarthCenteredEarthFixedToUnrealTransformation();
+  for (int32 Radius = 0; Radius <= 5; ++Radius)
+  {
+    for (const Cell Center : {Key, Ahead})
+    {
+      for (int32 Y = -Radius; Y <= Radius; ++Y)
+        for (int32 X = -Radius; X <= Radius; ++X)
+        {
+          if (FMath::Max(FMath::Abs(X), FMath::Abs(Y)) != Radius)
+            continue;
+          const Cell Next{Center.first + X, Center.second + Y};
+          if (!Data.installed.contains(Next) || Loaded.contains(Next))
+            continue;
+          if (Distance(Next, Key) <= 1)
+            NearReady = false;
+          if (Pending.size() >= 4 || Pending.contains(Next))
+            continue;
+          Pending.emplace(Next, Async(EAsyncExecution::ThreadPool, [Catalog = Session->Data, Next, Transform]
+                                      { return MakeTile(*Catalog, Next, Transform); }));
+        }
+    }
+  }
+  if (!Session->bReady && NearReady)
+  {
+    Session->bReady = true;
+    Close();
+    auto* Player = GetWorld()->GetFirstPlayerController();
+    Session->BoundaryNotice =
+        SNew(SBorder)
+            .BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+            .HAlign(HAlign_Center)
+            .VAlign(VAlign_Top)
+            .Padding(30)
+            .Visibility(EVisibility::Collapsed)[SNew(STextBlock)
+                                                    .Text(FText::FromString(TEXT(
+                                                        "Blížíte se k hranici stažené oblasti.    M  ·  Menu")))
+                                                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 14))
+                                                    .ColorAndOpacity(FLinearColor(1.f, .72f, .28f))
+                                                    .ShadowOffset(FVector2D(1, 1))];
+    GetWorld()->GetGameViewport()->AddViewportWidgetContent(Session->BoundaryNotice.ToSharedRef(), 80);
+    Player->bShowMouseCursor = false;
+    Player->SetInputMode(FInputModeGameOnly());
+    Sim->bAutoAdvance = true;
+    UE_LOG(LogTemp, Display, TEXT("Location flight ready; %d loaded terrain cells"), int32(Loaded.size()));
+  }
+}
+
+void AFlyingLocationMenu::ReturnToMenu()
+{
+  Aircraft->Destroy();
+  Aircraft = nullptr;
+  auto& Runtime = flying::core_sim::selected_package_runtime();
+  Runtime.set_terrain_elevation_provider({});
+  Runtime.clear();
+  for (const auto& Item : Session->Loaded)
+    Item.second->DestroyComponent();
+  Session->Loaded.clear();
+  Session->Pending.clear();
+  Close();
+  Open();
+}
+
+void AFlyingLocationMenu::EndPlay(const EEndPlayReason::Type Reason)
+{
+  if (Session && Session->Progress)
+    Session->Progress->cancel = true;
+  if (Session && Session->Loading.IsValid())
+    Session->Loading.Wait();
+  if (Session)
+    for (auto& Tile : Session->Pending) Tile.second.Wait();
+  Close();
+  if (Session)
+  {
+    auto& Runtime = flying::core_sim::selected_package_runtime();
+    Runtime.set_terrain_elevation_provider({});
+    Runtime.clear();
+  }
+  Session.Reset();
+  Super::EndPlay(Reason);
+}

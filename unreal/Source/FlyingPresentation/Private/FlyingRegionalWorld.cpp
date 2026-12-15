@@ -20,9 +20,12 @@ AFlyingRegionalWorld::AFlyingRegionalWorld()
 {
   PrimaryActorTick.bCanEverTick = true;
   RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("RegionalRoot"));
-  static ConstructorHelpers::FObjectFinder<UFlyingRegionalWorldAssets> SavedAssets(
-    TEXT("/Game/Flying/Regional/DA_RegionalWorld.DA_RegionalWorld"));
-  Assets = SavedAssets.Object;
+  if (FPackageName::DoesPackageExist(TEXT("/Game/Flying/Regional/DA_RegionalWorld")))
+  {
+    static ConstructorHelpers::FObjectFinder<UFlyingRegionalWorldAssets> SavedAssets(
+      TEXT("/Game/Flying/Regional/DA_RegionalWorld.DA_RegionalWorld"));
+    Assets = SavedAssets.Object;
+  }
   Vegetation = CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(TEXT("RegionalVegetation"));
   Vegetation->SetupAttachment(RootComponent);
   Vegetation->SetMobility(EComponentMobility::Movable);

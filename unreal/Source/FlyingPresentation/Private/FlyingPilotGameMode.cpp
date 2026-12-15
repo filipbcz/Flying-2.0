@@ -1,4 +1,5 @@
 #include "FlyingPilotGameMode.h"
+#include "FlyingLocationMenu.h"
 
 #include "CesiumGeoreference.h"
 #include "Engine/World.h"
@@ -151,6 +152,7 @@ void AFlyingPilotGameMode::BeginPlay()
 
 #if WITH_EDITOR
   if (UWorld* World = GetWorld(); World && World->WorldType == EWorldType::PIE &&
+    !FParse::Param(FCommandLine::Get(), TEXT("FlightMenu")) &&
     FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.enabled")))
   {
     StartRegionalPreview(*World);
@@ -160,6 +162,13 @@ void AFlyingPilotGameMode::BeginPlay()
 
   const UFlyingPresentationSettings* Settings = GetDefault<UFlyingPresentationSettings>();
   if (!Settings->bSpawnDefaultSceneOnBeginPlay || !GetWorld())
+  {
+    return;
+  }
+
+  if (!IsRunningCommandlet() && !IsRunningDedicatedServer() &&
+      !FParse::Param(FCommandLine::Get(), TEXT("SkipFlightMenu")) &&
+      GetWorld()->SpawnActor<AFlyingLocationMenu>())
   {
     return;
   }
