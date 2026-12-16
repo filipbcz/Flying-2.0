@@ -43,7 +43,24 @@
     <ixy unit="SLUG*FT2">0.0</ixy>
     <ixz unit="SLUG*FT2">0.0</ixz>
     <iyz unit="SLUG*FT2">0.0</iyz>
-    <emptywt unit="LBS">1500.0</emptywt>
+    <emptywt unit="LBS">1393.0</emptywt>
+    <!-- Arms relative to station 40 in, usable fuel excluded from basic weight. -->
+    <pointmass name="Pilot">
+      <weight unit="LBS">176.37</weight>
+      <location unit="IN"><x>-3</x><y>-9</y><z>0</z></location>
+    </pointmass>
+    <pointmass name="Copilot">
+      <weight unit="LBS">0</weight>
+      <location unit="IN"><x>-3</x><y>9</y><z>0</z></location>
+    </pointmass>
+    <pointmass name="Rear">
+      <weight unit="LBS">0</weight>
+      <location unit="IN"><x>33</x><y>0</y><z>0</z></location>
+    </pointmass>
+    <pointmass name="Baggage">
+      <weight unit="LBS">0</weight>
+      <location unit="IN"><x>55</x><y>0</y><z>0</z></location>
+    </pointmass>
     <location name="CG" unit="IN">
       <x>0.0</x>
       <y>0.0</y>
@@ -54,45 +71,48 @@
   <ground_reactions>
     <contact type="BOGEY" name="NOSE">
       <location unit="IN">
-        <x>80.0</x>
+        <x>-80.0</x>
         <y>0.0</y>
-        <z>34.0</z>
+        <z>-34.0</z>
       </location>
       <static_friction>0.72</static_friction>
       <dynamic_friction>0.58</dynamic_friction>
       <rolling_friction>0.018</rolling_friction>
       <spring_coeff unit="LBS/FT">4200.0</spring_coeff>
       <damping_coeff unit="LBS/FT/SEC">360.0</damping_coeff>
+      <damping_coeff_rebound unit="LBS/FT/SEC">300</damping_coeff_rebound>
       <max_steer unit="DEG">18.0</max_steer>
       <brake_group>NONE</brake_group>
       <retractable>0</retractable>
     </contact>
     <contact type="BOGEY" name="LEFT_MAIN">
       <location unit="IN">
-        <x>-22.0</x>
+        <x>22.0</x>
         <y>-54.0</y>
-        <z>36.0</z>
+        <z>-36.0</z>
       </location>
       <static_friction>0.78</static_friction>
       <dynamic_friction>0.62</dynamic_friction>
       <rolling_friction>0.020</rolling_friction>
       <spring_coeff unit="LBS/FT">7600.0</spring_coeff>
       <damping_coeff unit="LBS/FT/SEC">620.0</damping_coeff>
+      <damping_coeff_rebound unit="LBS/FT/SEC">300</damping_coeff_rebound>
       <max_steer unit="DEG">0.0</max_steer>
       <brake_group>LEFT</brake_group>
       <retractable>0</retractable>
     </contact>
     <contact type="BOGEY" name="RIGHT_MAIN">
       <location unit="IN">
-        <x>-22.0</x>
+        <x>22.0</x>
         <y>54.0</y>
-        <z>36.0</z>
+        <z>-36.0</z>
       </location>
       <static_friction>0.78</static_friction>
       <dynamic_friction>0.62</dynamic_friction>
       <rolling_friction>0.020</rolling_friction>
       <spring_coeff unit="LBS/FT">7600.0</spring_coeff>
       <damping_coeff unit="LBS/FT/SEC">620.0</damping_coeff>
+      <damping_coeff_rebound unit="LBS/FT/SEC">300</damping_coeff_rebound>
       <max_steer unit="DEG">0.0</max_steer>
       <brake_group>RIGHT</brake_group>
       <retractable>0</retractable>
@@ -102,9 +122,10 @@
   <propulsion>
     <engine file="flying_trainer_one_piston">
       <feed>0</feed>
+      <feed>1</feed>
       <thruster file="flying_trainer_one_propeller">
         <location unit="IN">
-          <x>78.0</x>
+          <x>-78.0</x>
           <y>0.0</y>
           <z>0.0</z>
         </location>
@@ -119,17 +140,21 @@
     </engine>
 
     <tank type="FUEL" number="0">
-      <location unit="IN">
-        <x>0.0</x>
-        <y>0.0</y>
-        <z>0.0</z>
-      </location>
-      <capacity unit="LBS">310.0</capacity>
-      <contents unit="LBS">220.0</contents>
+      <location unit="IN"><x>8</x><y>-80</y><z>22</z></location>
+      <capacity unit="LBS">120</capacity>
+      <contents unit="LBS">90</contents>
+    </tank>
+    <tank type="FUEL" number="1">
+      <location unit="IN"><x>8</x><y>80</y><z>22</z></location>
+      <capacity unit="LBS">120</capacity>
+      <contents unit="LBS">90</contents>
     </tank>
   </propulsion>
 
   <system name="CoreSimTrimInputs">
+    <property value="1.0">trainer/induced</property>
+    <property value="0.0">trainer/separated</property>
+    <property value="0.0">trainer/spin</property>
     <property value="0.0">fcs/elevator-trim-cmd-norm</property>
     <property value="0.0">fcs/aileron-trim-cmd-norm</property>
     <property value="0.0">fcs/rudder-trim-cmd-norm</property>
@@ -138,15 +163,29 @@
   <flight_control name="FlyingTrainerOneFCS"/>
 
   <aerodynamics>
+    <alphalimits unit="RAD"><min>-0.24</min><max>0.28</max></alphalimits>
+    <hysteresis_limits unit="RAD"><min>0.20</min><max>0.28</max></hysteresis_limits>
     <axis name="DRAG">
       <function name="aero/force/drag">
         <product>
           <property>aero/qbar-psf</property>
           <property>metrics/Sw-sqft</property>
           <sum>
-            <value>0.034</value>
+            <value>0.028</value>
+            <product><value>0.005</value><property>trainer/induced</property></product>
+            <product><value>0.18</value><property>trainer/separated</property></product>
             <product>
-              <value>0.055</value>
+              <value>0.065</value>
+              <property>fcs/flap-cmd-norm</property>
+            </product>
+            <product>
+              <value>0.26</value>
+              <property>aero/alpha-rad</property>
+              <property>aero/alpha-rad</property>
+            </product>
+            <product>
+              <value>1.07</value>
+              <property>trainer/induced</property>
               <property>aero/alpha-rad</property>
               <property>aero/alpha-rad</property>
             </product>
@@ -180,13 +219,22 @@
           <property>aero/qbar-psf</property>
           <property>metrics/Sw-sqft</property>
           <sum>
-            <value>0.24</value>
+            <!-- Power-off deceleration calibrated against 50 / 44 KCAS at 2300 lb. -->
+            <table>
+              <independentVar lookup="row">aero/alpha-rad</independentVar>
+              <tableData>
+                -1.57  0.0
+                -0.36 -0.58
+                -0.24 -0.948
+                 0     0.24
+                 0.24  1.342
+                 0.28  1.437
+                 0.39  0.93
+                 1.57  0.0
+              </tableData>
+            </table>
             <product>
-              <value>4.95</value>
-              <property>aero/alpha-rad</property>
-            </product>
-            <product>
-              <value>0.42</value>
+              <value>0.412</value>
               <property>fcs/flap-cmd-norm</property>
             </product>
           </sum>
@@ -214,7 +262,11 @@
               <property>fcs/rudder-cmd-norm</property>
             </product>
             <product>
+              <value>0.038</value><property>trainer/spin</property>
+            </product>
+            <product>
               <value>-0.28</value>
+              <sum><value>1</value><product><value>-0.77</value><property>trainer/separated</property></product></sum>
               <property>velocities/p-aero-rad_sec</property>
             </product>
             <product>
@@ -234,6 +286,7 @@
           <property>metrics/cbarw-ft</property>
           <sum>
             <value>0.030</value>
+            <product><value>-0.045</value><property>trainer/separated</property></product>
             <product>
               <value>-0.95</value>
               <property>aero/alpha-rad</property>
@@ -247,7 +300,7 @@
               <property>fcs/elevator-trim-cmd-norm</property>
             </product>
             <product>
-              <value>-3.80</value>
+              <value>-0.72</value>
               <property>velocities/q-aero-rad_sec</property>
             </product>
           </sum>
@@ -275,7 +328,11 @@
               <property>velocities/p-aero-rad_sec</property>
             </product>
             <product>
+              <value>0.083</value><property>trainer/spin</property>
+            </product>
+            <product>
               <value>-0.22</value>
+              <sum><value>1</value><product><value>-0.81</value><property>trainer/separated</property></product></sum>
               <property>velocities/r-aero-rad_sec</property>
             </product>
           </sum>

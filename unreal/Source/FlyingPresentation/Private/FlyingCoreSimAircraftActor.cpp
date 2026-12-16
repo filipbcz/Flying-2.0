@@ -1,4 +1,5 @@
 #include "FlyingCoreSimAircraftActor.h"
+#include "RegionalFlight.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/AudioComponent.h"
@@ -120,7 +121,7 @@ void ConfigureProceduralTone(USoundWaveProcedural* Sound,
                              float Amplitude,
                              double& PhaseRadians)
 {
-  if (!Sound)
+  if (!Sound || FRegionalFlight::Requested())
   {
     return;
   }
@@ -255,23 +256,23 @@ AFlyingCoreSimAircraftActor::AFlyingCoreSimAircraftActor()
 
   EngineAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("EngineAudio"));
   EngineAudio->SetupAttachment(AircraftMesh);
-  EngineAudio->bAutoActivate = true;
+  EngineAudio->bAutoActivate = !FRegionalFlight::Requested();
   EngineAudio->SetSound(EngineSound);
   PropellerAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("PropellerAudio"));
   PropellerAudio->SetupAttachment(PropellerMesh);
-  PropellerAudio->bAutoActivate = true;
+  PropellerAudio->bAutoActivate = !FRegionalFlight::Requested();
   PropellerAudio->SetSound(PropellerSound);
   CabinAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("CabinAudio"));
   CabinAudio->SetupAttachment(CockpitRoot);
-  CabinAudio->bAutoActivate = true;
+  CabinAudio->bAutoActivate = !FRegionalFlight::Requested();
   CabinAudio->SetSound(CabinSound);
   AirflowAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("AirflowAudio"));
   AirflowAudio->SetupAttachment(SceneRoot);
-  AirflowAudio->bAutoActivate = true;
+  AirflowAudio->bAutoActivate = !FRegionalFlight::Requested();
   AirflowAudio->SetSound(AirflowSound);
   DamageAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("DamageAudio"));
   DamageAudio->SetupAttachment(SceneRoot);
-  DamageAudio->bAutoActivate = true;
+  DamageAudio->bAutoActivate = !FRegionalFlight::Requested();
   DamageAudio->SetSound(DamageSound);
 
   BuildCockpitControls();
@@ -287,7 +288,27 @@ void AFlyingCoreSimAircraftActor::BeginPlay()
 {
   Super::BeginPlay();
 
-  GeoreferenceComponent->ConfigureOriginFromSettings();
+  if (FRegionalFlight::Requested())
+  {
+    AddTickPrerequisiteComponent(CoreSimComponent);
+    if(!LoadTrainer())
+    {
+      UE_LOG(LogTemp,Error,TEXT("Missing Flying Trainer One geometry"));
+    }
+    InstrumentBacklight->AttachToComponent(SceneRoot, FAttachmentTransformRules::KeepRelativeTransform);
+    InstrumentBacklight->SetRelativeLocation(FVector(27,0,59));
+    InstrumentBacklight->SetLightColor(FLinearColor(.86f,.94f,1.f));
+    InstrumentBacklight->SetCastShadows(false);
+    InstrumentBacklight->SetAttenuationRadius(83);
+    CockpitCamera->SetFieldOfView(91);
+    CockpitCamera->SetRelativeLocation(FVector(-46,-19,47));
+    CockpitCamera->SetRelativeRotation(FRotator(-13, 0, 0));
+    ExteriorSpringArm->bDoCollisionTest = false;
+    ExteriorSpringArm->TargetArmLength = 1750;
+    ExteriorSpringArm->SetRelativeLocation(FVector(0, 0, 120));
+    ExteriorSpringArm->SetRelativeRotation(FRotator(-12, 0, 0));
+  }
+  else GeoreferenceComponent->ConfigureOriginFromSettings();
   UpdatePresentationFromCoreSim();
 }
 
@@ -295,7 +316,8 @@ void AFlyingCoreSimAircraftActor::Tick(float DeltaSeconds)
 {
   Super::Tick(DeltaSeconds);
   UpdatePresentationFromCoreSim();
-  QueueProceduralAudio(DeltaSeconds);
+  if (!FRegionalFlight::Requested())
+    QueueProceduralAudio(DeltaSeconds);
   if (PropellerMesh && CoreSimComponent)
   {
     const double Rpm = CoreSimComponent->GetCurrentInstrumentSnapshot().Engine.Rpm;
@@ -705,6 +727,15 @@ bool AFlyingCoreSimAircraftActor::IsCockpitEngineRunning(
 void AFlyingCoreSimAircraftActor::UpdateCockpitFromInstruments(
   const FFlyingAircraftInstrumentSnapshot& Instruments)
 {
+  if (FRegionalFlight::Requested() && InstrumentReadouts.Num()>=4)
+  {
+    InstrumentReadouts[0]->SetText(FText::FromString(FString::Printf(TEXT("IAS %.0f kt"),Instruments.IndicatedAirspeedMetersPerSecond*1.94384)));
+    InstrumentReadouts[1]->SetText(FText::FromString(FString::Printf(TEXT("HDG %03.0f"),Instruments.MagneticHeadingDegrees)));
+    InstrumentReadouts[2]->SetText(FText::FromString(FString::Printf(TEXT("V/S %+.1f"),Instruments.VerticalSpeedMetersPerSecond)));
+    InstrumentReadouts[3]->SetText(FText::FromString(FString::Printf(TEXT("RPM %.0f"),Instruments.Engine.Rpm)));
+    UpdateLighting(Instruments);
+    return;
+  }
   if (InstrumentReadouts.Num() >= 8)
   {
     InstrumentReadouts[0]->SetText(FText::FromString(FString::Printf(
@@ -735,13 +766,15 @@ void AFlyingCoreSimAircraftActor::UpdateCockpitFromInstruments(
   }
 
   UpdateLighting(Instruments);
-  UpdateAudio(Instruments);
+  if (!FRegionalFlight::Requested())
+    UpdateAudio(Instruments);
   UpdateCamera();
 }
 
 void AFlyingCoreSimAircraftActor::UpdateLighting(
   const FFlyingAircraftInstrumentSnapshot& Instruments)
 {
+  if (FRegionalFlight::Requested()) return;
   const bool bPoweredNightPanel = bNightLightingEnabled && Instruments.Electrical.bBatteryOnline;
   if (CockpitFloodLight)
   {

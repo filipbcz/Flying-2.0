@@ -4,7 +4,9 @@
   <maxmp unit="INHG">28.5</maxmp>
   <displacement unit="IN3">320.0</displacement>
   <maxhp>160.0</maxhp>
-  <bsfc>0.36</bsfc>
+  <bsfc>0.417</bsfc>
+  <oil-pressure-relief-valve-psi unit="PSI">75</oil-pressure-relief-valve-psi>
+  <oil-pressure-rpm-max>1800</oil-pressure-rpm-max>
   <cycles>4.0</cycles>
   <idlerpm>600.0</idlerpm>
   <maxrpm>2700.0</maxrpm>

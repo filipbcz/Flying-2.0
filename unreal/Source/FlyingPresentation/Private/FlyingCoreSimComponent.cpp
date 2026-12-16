@@ -1,4 +1,5 @@
 #include "FlyingCoreSimComponent.h"
+#include "RegionalFlight.h"
 
 #include "FlyingPresentationSettings.h"
 #include "HAL/PlatformTime.h"
@@ -1374,6 +1375,12 @@ UFlyingCoreSimComponent::~UFlyingCoreSimComponent() = default;
 void UFlyingCoreSimComponent::BeginPlay()
 {
   Super::BeginPlay();
+  if (FRegionalFlight::Requested())
+  {
+    RegionalFlight = MakeShared<FRegionalFlight>();
+    RegionalFlight->Start(*GetOwner());
+    return;
+  }
 
   const UFlyingPresentationSettings* Settings = GetDefault<UFlyingPresentationSettings>();
   InitialLatitudeDegrees = Settings->PilotOriginLatitudeDegrees;
@@ -1394,6 +1401,7 @@ void UFlyingCoreSimComponent::BeginPlay()
 
 void UFlyingCoreSimComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+  RegionalFlight.Reset();
   Bridge.Reset();
   PublishTelemetryStatus();
   Super::EndPlay(EndPlayReason);
@@ -1405,6 +1413,12 @@ void UFlyingCoreSimComponent::TickComponent(
   FActorComponentTickFunction* ThisTickFunction)
 {
   Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+  if (RegionalFlight)
+  {
+    RegionalFlight->Tick(*GetOwner(), DeltaTime, CurrentSnapshot, CurrentImmutableSnapshot, CurrentInstrumentSnapshot);
+    return;
+  }
 
   if (bAutoAdvance)
   {

@@ -1,0 +1,47 @@
+#pragma once
+#include "../../../../core_sim/regional_flight/trainer.h"
+#include "CoreMinimal.h"
+#include "GameFramework/HUD.h"
+
+#include "FlyingFlightHUD.generated.h"
+
+UCLASS()
+class AFlyingFlightHUD : public AHUD
+{
+  GENERATED_BODY()
+public:
+  FString Numbers[7];
+  FString Status, Sky, Wind, LocalTime, TimeRate;
+  FlightClimate Climate{};
+  int WeatherRow = -1;
+  bool bMovingMap = false;
+  TrainerState Systems{};
+  TrainerCommand Setup{};
+  int32 SystemPage = -1, SystemRow = 0;
+  FVector2D Pointer{};
+  FString RadioMessage, Notice;
+  uint32 Switches = 0;
+  UPROPERTY(Transient)
+  TObjectPtr<class UTexture2D> Chart;
+  bool bShow = true;
+  bool bExterior = false;
+  FlightState Flight{};
+  FlightInput Controls{};
+  FlightWeather Weather{};
+  double AltitudeMsl = 0, Mixture = 0;
+  bool PanelActive = false, PanelHeld = false;
+  FVector2D PanelCursor{}, PanelTarget{}, PanelRadius{};
+  FVector2D SwitchLamps[14]{};
+  uint8 SwitchStatus[14]{};
+  FString PanelHint, PanelAction;
+  TWeakObjectPtr<class UTexture> PanelTexture;
+  FBox2D Screens[2];
+  virtual void DrawHUD() override;
+
+private:
+  void DrawDeck();
+  double DrawChart(float CenterX, float CenterY, float Size);
+  void DrawAnnunciator();
+  void DrawConditions();
+  void DrawExterior();
+};

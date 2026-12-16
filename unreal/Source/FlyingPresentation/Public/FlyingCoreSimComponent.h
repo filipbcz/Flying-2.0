@@ -186,6 +186,7 @@ public:
   TArray<FFlyingTelemetryGraphSeries> GetTelemetryGraphSeries() const;
 
 private:
+  TSharedPtr<struct FRegionalFlight> RegionalFlight;
   void EnsureBridge();
   void PublishSnapshot();
   void PublishTelemetryStatus();

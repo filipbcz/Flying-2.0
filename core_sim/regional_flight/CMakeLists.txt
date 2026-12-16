@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(FlyingRegionalFlight LANGUAGES CXX)
+add_library(FlyingFlight SHARED flight.cpp ../src/weather.cpp)
+# Test-only flight initialization stays out of the game library.
+add_library(TrainerRig SHARED EXCLUDE_FROM_ALL flight.cpp trainer_rig.cpp ../src/weather.cpp)
+foreach(target IN ITEMS FlyingFlight TrainerRig)
+  target_include_directories(${target} PRIVATE ../include)
+  target_compile_features(${target} PRIVATE cxx_std_20)
+  target_compile_definitions(${target} PRIVATE FLIGHT_EXPORT JSBSIM_STATIC_LINK NOMINMAX _USE_MATH_DEFINES)
+  target_include_directories(${target} SYSTEM PRIVATE "${JSB_SOURCE}/src")
+  target_link_libraries(${target} PRIVATE "${JSB_BUILD}/src/Release/JSBSim.lib" ws2_32 winmm)
+endforeach()
+
+add_executable(FlightAudioTest EXCLUDE_FROM_ALL ../../Tools/WorldIntegration/flight_audio_test.cpp)
+target_compile_features(FlightAudioTest PRIVATE cxx_std_20)

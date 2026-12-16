@@ -1,4 +1,5 @@
 #include "FlyingRegionalWorld.h"
+#include "RegionalFlight.h"
 
 #include "CesiumGeoreference.h"
 #include "Components/StaticMeshComponent.h"
@@ -152,7 +153,8 @@ bool AFlyingRegionalWorld::SynchronizeSelectedPackage()
       Component->RegisterComponent();
       MeshComponents.Add(Component);
     }
-    if (Assets->VegetationMesh && !Assets->VegetationInstances.IsEmpty())
+    // The flight groups the same trees by species alongside the surrounding tiles.
+    if (!FRegionalFlight::Requested() && Assets->VegetationMesh && !Assets->VegetationInstances.IsEmpty())
     {
       Vegetation->SetStaticMesh(Assets->VegetationMesh);
       Vegetation->AddInstances(Assets->VegetationInstances, false, false);
@@ -183,7 +185,7 @@ bool AFlyingRegionalWorld::SynchronizeSelectedPackage()
       Plants->RegisterComponent();
       CropComponents.Add(Batch.Species, Plants);
     }
-    if (Assets->WindSound)
+    if (Assets->WindSound && !FRegionalFlight::Requested())
     {
       RegionalWind->SetSound(Assets->WindSound);
       RegionalWind->SetVolumeMultiplier(0.0f);
@@ -268,8 +270,10 @@ void AFlyingRegionalWorld::UpdateEnvironment()
     if (!Snapshot.bValid) continue;
     const auto& Weather = Snapshot.Weather;
     // Beer-Lambert visibility proxy; physics and weather remain owned by CoreSim.
-    RegionalFog->SetFogDensity(FMath::Clamp(1500.0 / FMath::Max(Weather.VisibilityMeters, 100.0), 0.001, 0.5));
-    RegionalFog->SetFogInscatteringColor(bDusk ? FLinearColor(0.24f, 0.16f, 0.22f) : FLinearColor(0.58f, 0.68f, 0.78f));
+    const double FogScale = FRegionalFlight::Requested() ? 120.0 : 1500.0;
+    RegionalFog->SetFogDensity(FMath::Clamp(FogScale / FMath::Max(Weather.VisibilityMeters, 100.0), 0.001, 0.5));
+    if (!FRegionalFlight::Requested())
+      RegionalFog->SetFogInscatteringColor(bDusk ? FLinearColor(0.24f, 0.16f, 0.22f) : FLinearColor(0.58f, 0.68f, 0.78f));
     const float Wind = FMath::Clamp(Weather.WindNedMetersPerSecond.Size() / 20.0, 0.0, 1.0);
     RegionalWind->SetVolumeMultiplier(Wind * 0.18f);
     RegionalWind->SetPitchMultiplier(0.8f + Wind * 0.4f);

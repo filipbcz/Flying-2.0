@@ -160,7 +160,7 @@ void set_property(JSBSim::FGFDMExec& executive, const char* property_name, doubl
   state.fuel_flow_kgps =
       require_property(executive, "propulsion/engine[0]/fuel-flow-rate-pps") * kPoundsToKilograms;
   state.fuel_quantity_kg =
-      require_property(executive, "propulsion/tank[0]/contents-lbs") * kPoundsToKilograms;
+      require_property(executive, "propulsion/total-fuel-lbs") * kPoundsToKilograms;
 
   return state;
 }
@@ -198,9 +198,10 @@ void apply_controls(JSBSim::FGFDMExec& executive,
                     bool engine_running_latched) {
   set_property(executive, "propulsion/magneto_cmd", controls.magnetos_on ? 3.0 : 0.0);
   const double engine_rpm = require_property(executive, "propulsion/engine[0]/engine-rpm");
+  // Keep the assisted starter engaged through the piston ignition threshold (80% of 600 rpm idle).
   const bool starter_assist =
       controls.magnetos_on &&
-      (controls.engine_starter_engaged || (engine_running_latched && engine_rpm < 450.0));
+      (controls.engine_starter_engaged || (engine_running_latched && engine_rpm < 600.0));
   set_property(executive, "propulsion/starter_cmd", starter_assist ? 1.0 : 0.0);
   if (!controls.engine_run_switch || !controls.magnetos_on) {
     set_property(executive, "propulsion/engine[0]/set-running", 0.0);

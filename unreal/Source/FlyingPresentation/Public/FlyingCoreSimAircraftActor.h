@@ -75,6 +75,11 @@ class FLYINGPRESENTATION_API AFlyingCoreSimAircraftActor : public AActor
 
 public:
   AFlyingCoreSimAircraftActor();
+  void UpdateTrainer(double Seconds, const struct FlightState& Flight, double Orbit, const struct FlightInput& Controls,
+                     const struct FlightWeather& Weather, double SimulationSeconds, const class FTrainerPanel& Panel,
+                     float SkyBounce);
+  FVector TrainerControlCenter(int32 Part) const;
+  class UTexture* TrainerScreenCorners(TArray<FVector>& Corners) const;
 
   void BeginPlay() override;
   void Tick(float DeltaSeconds) override;
@@ -250,6 +255,24 @@ private:
   UPROPERTY(VisibleAnywhere, Category="Flying|Components")
   TObjectPtr<UFlyingCesiumGeoreferenceComponent> GeoreferenceComponent;
 
+  bool LoadTrainer();
+  void DrawTrainerDisplays(const struct FlightState& Flight, const struct FlightInput& Controls,
+                           const struct FlightWeather& Weather, const struct FTrainerPanelState& Panel, const struct TrainerState& Systems);
+  double RunoffPhase=0;
+  TSharedPtr<struct FAircraftLights> FlightLamps;
+  TArray<FVector> TrainerPivots, TrainerAxes;
+  UPROPERTY(Transient)
+  TObjectPtr<UPointLightComponent> TrainerMapLight;
+  UPROPERTY(Transient)
+  TObjectPtr<UPointLightComponent> TrainerCabinLight;
+  UPROPERTY(Transient)
+  TObjectPtr<class UTextureRenderTarget2D> TrainerDisplay;
+  UPROPERTY(Transient)
+  TObjectPtr<class UMaterialInstanceDynamic> WetGlass;
+  UPROPERTY(Transient)
+  TObjectPtr<class UMaterialInterface> ExteriorGlass;
+  UPROPERTY(Transient)
+  TArray<TObjectPtr<class UProceduralMeshComponent>> TrainerParts;
   FFlyingCoreSimImmutableStateSnapshot LastAppliedImmutableSnapshot;
   FVector LastAppliedUnrealLocation = FVector::ZeroVector;
   FRotator LastAppliedUnrealRotation = FRotator::ZeroRotator;

@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -357,8 +358,11 @@ void primary_aircraft_package_is_present() {
   require_greater_than(takeoff_state.fuel_flow_kgps,
                        stopped_state.fuel_flow_kgps + 0.001,
                        "JSBSim primary model should increase fuel burn with throttle");
-  require(takeoff_state.fuel_quantity_kg < 143.0,
-          "JSBSim primary model should consume fuel from the configured tank");
+  // Both tanks are initialized with 90 lb by the standalone aircraft definition.
+  require(std::abs(stopped_state.fuel_quantity_kg - 180.0 * 0.45359237) < 0.01,
+          "JSBSim primary model should report the sum of both fuel tanks");
+  require(takeoff_state.fuel_quantity_kg < stopped_state.fuel_quantity_kg,
+          "JSBSim primary model should burn fuel under power");
 
   const FlightDynamicsState running_state = lifecycle_stepper.state();
   advance_for(lifecycle_stepper, 2.0, stopped_controls());
@@ -554,10 +558,13 @@ void ground_contact_tests_cover_flat_sloped_and_rough_surfaces() {
 
 } // namespace
 
-int main() {
+int main() try {
   primary_aircraft_package_is_present();
   primary_aircraft_trims_required_airborne_states();
   energy_momentum_gravity_atmosphere_and_units_are_consistent();
   ground_contact_tests_cover_flat_sloped_and_rough_surfaces();
   return 0;
+} catch (const std::exception& error) {
+  std::cerr << "Aircraft dynamics: " << error.what() << '\n';
+  return 1;
 }

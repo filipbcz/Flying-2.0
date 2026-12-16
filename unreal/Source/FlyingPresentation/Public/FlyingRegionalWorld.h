@@ -58,6 +58,7 @@ class FLYINGPRESENTATION_API AFlyingRegionalWorld : public AActor
   GENERATED_BODY()
 public:
   AFlyingRegionalWorld();
+  TSharedPtr<class FFlightLandscape> FlightLandscape;
   void BeginPlay() override;
   void Tick(float DeltaSeconds) override;
   UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Flying|Regional World")

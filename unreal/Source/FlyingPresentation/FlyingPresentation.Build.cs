@@ -18,15 +18,19 @@ public class FlyingPresentation : ModuleRules
             "FlyingCoreSimBridge",
             "CesiumRuntime",
             "ProceduralMeshComponent",
+            "InputCore",
             "UMG"
         });
 
         PrivateDependencyModuleNames.AddRange(new[]
         {
+            "AudioMixer",
             "Json",
             "JsonUtilities",
             "Projects",
             "SQLiteCore",
+            "RenderCore",
+            "SlateCore",
             "AssetRegistry"
         });
 

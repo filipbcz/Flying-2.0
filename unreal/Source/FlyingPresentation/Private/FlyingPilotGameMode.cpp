@@ -1,4 +1,6 @@
 #include "FlyingPilotGameMode.h"
+#include "RegionalFlight.h"
+#include "FlyingFlightHUD.h"
 
 #include "CesiumGeoreference.h"
 #include "Engine/World.h"
@@ -50,7 +52,9 @@ void StartRegionalPreview(UWorld& World)
 {
   const FString Marker = FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.asset");
   FString AssetPath;
-  if (!FFileHelper::LoadFileToString(AssetPath, *Marker))
+  if (FRegionalFlight::Requested())
+    AssetPath = TEXT("/Game/Flying/RegionalPreview/LKCTRE/DA_RegionalWorld.DA_RegionalWorld");
+  else if (!FFileHelper::LoadFileToString(AssetPath, *Marker))
   {
     UE_LOG(LogTemp, Error, TEXT("Regional preview asset marker is missing. Run the regional preview authoring script."));
     return;
@@ -85,7 +89,7 @@ void StartRegionalPreview(UWorld& World)
   const FString DataRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/managed"));
   const FString PackageMarker = FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.package");
   FString Package = TEXT("regional-airport-navigation");
-  if (FPaths::FileExists(PackageMarker))
+  if (!FRegionalFlight::Requested() && FPaths::FileExists(PackageMarker))
   {
     if (!FFileHelper::LoadFileToString(Package, *PackageMarker))
     {
@@ -133,6 +137,26 @@ void StartRegionalPreview(UWorld& World)
     UE_LOG(LogTemp, Error, TEXT("Regional preview terrain binding failed: %s"), *Region->Diagnostic);
     return;
   }
+  if (FRegionalFlight::Requested())
+  {
+    if (!FRegionalFlight::BindSurroundings(*Region)) return;
+    auto* Aircraft = World.SpawnActor<AFlyingCoreSimAircraftActor>();
+    auto* Controller = World.GetFirstPlayerController();
+    if (Controller && Aircraft)
+    {
+      Controller->bAutoManageActiveCameraTarget = false;
+      Controller->ClientSetHUD(AFlyingFlightHUD::StaticClass());
+      Controller->SetViewTarget(Aircraft);
+      Controller->SetInputMode(FInputModeGameOnly());
+      if (APawn* Player = Controller->GetPawn())
+      {
+        Player->DisableInput(Controller);
+        Player->SetActorHiddenInGame(true);
+        Player->SetActorEnableCollision(false);
+      }
+    }
+    return;
+  }
   const TWeakObjectPtr<UStaticMesh> PreviewTerrain(Terrain);
   World.GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Region, [Region, PreviewTerrain]
   {
@@ -150,8 +174,8 @@ void AFlyingPilotGameMode::BeginPlay()
   Super::BeginPlay();
 
 #if WITH_EDITOR
-  if (UWorld* World = GetWorld(); World && World->WorldType == EWorldType::PIE &&
-    FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.enabled")))
+  if (UWorld* World = GetWorld(); World && (FRegionalFlight::Requested() || (World->WorldType == EWorldType::PIE &&
+    FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.enabled")))))
   {
     StartRegionalPreview(*World);
     return;
