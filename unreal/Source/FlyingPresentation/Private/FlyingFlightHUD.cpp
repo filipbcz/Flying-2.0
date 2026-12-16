@@ -90,7 +90,7 @@ void AFlyingFlightHUD::DrawHUD()
   auto Label = [&](const FString &Text, float Left, float Top, const FLinearColor &Color, float Size) {
     DrawText(Text, Color, X + Left * Scale, Y + Top * Scale, GEngine->GetMediumFont(), Size * Scale);
   };
-  Label(TEXT("LKCTRE   /   15"), 16, 9, Aqua, .96f);
+  Label(Departure.IsEmpty() ? TEXT("LKCTRE   /   15") : *FlightLabel(), 16, 9, Aqua, .96f);
   Label(Status, 16, 30, FLinearColor::White, 1.04f);
   Label(TEXT("T    ") + TimeRate, 1066, 9, Aqua, .93f);
   Label(LocalTime, 1066, 27, FLinearColor::White, 1.32f);

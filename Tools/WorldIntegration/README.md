@@ -55,9 +55,13 @@ Source URLs and digests are cached in `.forgemind-tmp/managed/lkctre-10km`.
 ```powershell
 # Rebuild from source and run all three graphical tests
 .\Tools\WorldIntegration\run_lkctre_flight.ps1 -Build -Check
-# Interactive flight on runway 15
+# Open the locations menu when a local catalog is available
 .\Tools\WorldIntegration\run_lkctre_flight.ps1
-# Replay the last interactive flight
+# Verify both menu flights and the terrain crossing using an isolated installation
+.\Tools\WorldIntegration\run_lkctre_flight.ps1 -MenuCheck
+# Direct training flight on runway 15
+.\Tools\WorldIntegration\run_lkctre_flight.ps1 -Direct
+# Replay the last direct flight
 .\Tools\WorldIntegration\run_lkctre_flight.ps1 -Replay
 ```
 
@@ -66,7 +70,9 @@ environment (NumPy, pyproj, rasterio, shapely), and the [pinned JSBSim 1.2.3 arc
 at `.forgemind-tmp/jsb/src.zip`. The build verifies the archive digest before extraction.
 Keep the source archive, private survey data, generated files and DLL local. Rebuild after
 changing the aircraft, C++ code or regional data. The launcher uses UnrealEditor.exe
-in game mode. It starts with the engine off, brakes set and 40% flaps.
+in game mode. The menu uses the [local catalog and terrain store](../../docs/scenario-installed-packages.md#flight-menu).
+Without a catalog the launcher retains the direct training start. A direct flight
+starts with the engine off, brakes set and 40% flaps.
 Use `-ColdDark` for the manual start. The [LKCTRE trainer guide](TRAINER.md)
 covers the four F7 pages, control sequence, reference conditions and checks.
 

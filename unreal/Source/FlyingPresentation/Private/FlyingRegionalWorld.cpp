@@ -1,5 +1,5 @@
 #include "FlyingRegionalWorld.h"
-#include "RegionalFlight.h"
+#include "FlightLandscape.h"
 
 #include "CesiumGeoreference.h"
 #include "Components/StaticMeshComponent.h"
@@ -21,9 +21,12 @@ AFlyingRegionalWorld::AFlyingRegionalWorld()
 {
   PrimaryActorTick.bCanEverTick = true;
   RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("RegionalRoot"));
-  static ConstructorHelpers::FObjectFinder<UFlyingRegionalWorldAssets> SavedAssets(
-    TEXT("/Game/Flying/Regional/DA_RegionalWorld.DA_RegionalWorld"));
-  Assets = SavedAssets.Object;
+  if (FPackageName::DoesPackageExist(TEXT("/Game/Flying/Regional/DA_RegionalWorld")))
+  {
+    static ConstructorHelpers::FObjectFinder<UFlyingRegionalWorldAssets> SavedAssets(
+      TEXT("/Game/Flying/Regional/DA_RegionalWorld.DA_RegionalWorld"));
+    Assets = SavedAssets.Object;
+  }
   Vegetation = CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(TEXT("RegionalVegetation"));
   Vegetation->SetupAttachment(RootComponent);
   Vegetation->SetMobility(EComponentMobility::Movable);
@@ -154,7 +157,7 @@ bool AFlyingRegionalWorld::SynchronizeSelectedPackage()
       MeshComponents.Add(Component);
     }
     // The flight groups the same trees by species alongside the surrounding tiles.
-    if (!FRegionalFlight::Requested() && Assets->VegetationMesh && !Assets->VegetationInstances.IsEmpty())
+    if (!bTrainerScene && Assets->VegetationMesh && !Assets->VegetationInstances.IsEmpty())
     {
       Vegetation->SetStaticMesh(Assets->VegetationMesh);
       Vegetation->AddInstances(Assets->VegetationInstances, false, false);
@@ -185,7 +188,7 @@ bool AFlyingRegionalWorld::SynchronizeSelectedPackage()
       Plants->RegisterComponent();
       CropComponents.Add(Batch.Species, Plants);
     }
-    if (Assets->WindSound && !FRegionalFlight::Requested())
+    if (Assets->WindSound && !bTrainerScene)
     {
       RegionalWind->SetSound(Assets->WindSound);
       RegionalWind->SetVolumeMultiplier(0.0f);
@@ -270,9 +273,9 @@ void AFlyingRegionalWorld::UpdateEnvironment()
     if (!Snapshot.bValid) continue;
     const auto& Weather = Snapshot.Weather;
     // Beer-Lambert visibility proxy; physics and weather remain owned by CoreSim.
-    const double FogScale = FRegionalFlight::Requested() ? 120.0 : 1500.0;
+    const double FogScale = bTrainerScene ? 120.0 : 1500.0;
     RegionalFog->SetFogDensity(FMath::Clamp(FogScale / FMath::Max(Weather.VisibilityMeters, 100.0), 0.001, 0.5));
-    if (!FRegionalFlight::Requested())
+    if (!bTrainerScene)
       RegionalFog->SetFogInscatteringColor(bDusk ? FLinearColor(0.24f, 0.16f, 0.22f) : FLinearColor(0.58f, 0.68f, 0.78f));
     const float Wind = FMath::Clamp(Weather.WindNedMetersPerSecond.Size() / 20.0, 0.0, 1.0);
     RegionalWind->SetVolumeMultiplier(Wind * 0.18f);

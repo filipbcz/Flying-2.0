@@ -32,6 +32,51 @@ void *OpenFlight(const char *root, const char *surface, const char *sha, char *e
   }
   return nullptr;
 }
+int SetFlightRoute(void *ctx, const FlightRoute *route)
+{
+  if (!ctx || !route || !route->height || !std::isfinite(route->east) || !std::isfinite(route->south))
+    return 0;
+  try
+  {
+    auto &flight = *static_cast<Flight *>(ctx);
+    flight.ground->route = *route;
+    if (!route->airborne)
+      return 1;
+    auto &sim = flight.sim;
+    auto ic = sim.GetIC();
+    ic->SetGeodLatitudeDegIC(route->latitude);
+    ic->SetLongitudeDegIC(route->longitude);
+    ic->SetAltitudeASLFtIC(route->altitude / flying::core_sim::ft);
+    ic->SetPsiDegIC(route->heading);
+    ic->SetPhiDegIC(0);
+    ic->SetThetaDegIC(2);
+    ic->SetVcalibratedKtsIC(86);
+    ic->SetFlightPathAngleDegIC(0);
+    ic->SetAlphaDegIC(2);
+    if (!sim.RunIC())
+      return 0;
+    sim.GetFCS()->SetThrottleCmd(0, .69);
+    sim.GetFCS()->SetMixtureCmd(0, 1.);
+    sim.GetPropulsion()->InitRunning(0);
+    auto point = flight.ground->local(sim.GetPropagate()->GetLocation());
+    auto &prior = flight.prior;
+    prior.east = point(1);
+    prior.south = point(2);
+    prior.up = point(3);
+    prior.agl = point(3) - flight.ground->sample(point(1), point(2)).z;
+    prior.heading = route->heading;
+    prior.airspeed = 86 * .514444;
+    prior.running = 1;
+    prior.rpm = sim.GetPropertyValue("propulsion/engine/engine-rpm");
+    flight.systems.msl = route->altitude;
+    flight.hasStarted = true;
+    return prior.agl > 1.5;
+  }
+  catch (...)
+  {
+    return 0;
+  }
+}
 int StepFlight(void *ctx, const FlightInput *c, FlightState *state)
 {
   try

@@ -5,6 +5,9 @@
 
 #include "FlyingFlightHUD.generated.h"
 
+namespace flying::locations { struct Catalog; }
+class ACesiumGeoreference;
+
 UCLASS()
 class AFlyingFlightHUD : public AHUD
 {
@@ -12,6 +15,17 @@ class AFlyingFlightHUD : public AHUD
 public:
   FString Numbers[7];
   FString Status, Sky, Wind, LocalTime, TimeRate;
+  FString Departure, Destination;
+  void LoadCatalogMap(const flying::locations::Catalog& Data, const ACesiumGeoreference& Geo);
+  UPROPERTY(Transient)
+  TArray<TObjectPtr<UTexture2D>> CatalogMaps;
+  TArray<FBox2D> MapBounds;
+  FString FlightLabel() const
+  {
+    if (!Destination.IsEmpty()) return Departure + TEXT("  >  ") + Destination;
+    return Departure.IsEmpty() || Departure == TEXT("LKCTRE") ? TEXT("LKCTRE   /   RWY 15") : Departure;
+  }
+  const TCHAR* FixName(int Index) const;
   FlightClimate Climate{};
   int WeatherRow = -1;
   bool bMovingMap = false;

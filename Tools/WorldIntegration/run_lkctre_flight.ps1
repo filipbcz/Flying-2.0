@@ -6,6 +6,8 @@ param(
   [switch]$Build,
   [switch]$RebakeLandscape,
   [switch]$Check,
+  [switch]$MenuCheck,
+  [switch]$Direct,
   [switch]$Profile,
   [switch]$SoundCheck,
   [switch]$ColdDark,
@@ -16,6 +18,7 @@ param(
   [ValidateSet(0,1,60,600,3600)][int]$DayRate = 1
 )
 $ErrorActionPreference = 'Stop'
+if ($MenuCheck -and ($Check -or $Direct -or $ColdDark -or $Replay)) { throw 'Run -MenuCheck on its own.' }
 if ($SoundCheck -and !$Check) { throw 'Use -SoundCheck together with -Check.' }
 if ($Profile -and !$Check) { throw 'Use -Profile together with -Check.' }
 if ($Replay -and $Check) { throw 'Choose either replay or check.' }
@@ -115,9 +118,40 @@ try {
       throw 'Flight air grid does not match the terrain. Run bake_flight_air.py.'
     }
   } finally { $grid.Dispose() }
-  $params = @("""$project""",'/Game/Flying/Maps/FlyingStartup','-game','-LKCTREFlight','-DisablePlugins=AndroidFileServer',
+  $params = @("""$project""",'/Game/Flying/Maps/FlyingStartup','-game','-DisablePlugins=AndroidFileServer',
     '-NoSaveConfig','-nop4','-NoSplash','-NoEpicPortal','-windowed',"-Stick=$Stick","-Pedals=$Pedals",
     '-ini:EditorSettings:[/Script/UnrealEd.EditorPerformanceSettings]:bThrottleCPUWhenNotForeground=False')
+  $catalog = Join-Path $root 'unreal\Config\Locations\catalog.json'
+  if (!(Test-Path -LiteralPath $catalog)) { $catalog = Join-Path $root 'unreal\Saved\Flying\Locations\catalog.json' }
+  if ($MenuCheck) {
+    $data = Get-Content -LiteralPath $catalog -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($data.baseUrl -or $data.locations[0].id -ne 'LKCTRE' -or $data.locations[1].id -ne 'LKUO') {
+      throw 'MenuCheck requires the offline LKCTRE and LKUO catalog with local objects.'
+    }
+    $previousRoot = $env:FLYING_DATA_ROOT
+    try {
+      $env:FLYING_DATA_ROOT = Join-Path $root '.forgemind-tmp\location-check'
+      foreach ($phase in 'TestLKUO','TestTrainerMenu') {
+        $log = Join-Path $out "$phase.log"
+        $testArgs = $params + @('-FlightMenu',"-FlightCatalog=""$catalog""","-$phase",'-LocationCaptures',
+          '-NoSound','-RenderOffscreen','-unattended','-ForceRes','-ResX=1440','-ResY=900','-UseFixedTimeStep','-fps=4',
+          '-ExecCmds="Automation RunTests Flying.Presentation.Locations."','-TestExit="Automation Test Queue Empty"',"-abslog=""$log""")
+        $process = Start-Process $editor -WorkingDirectory (Split-Path $project) -ArgumentList $testArgs -WindowStyle Hidden -PassThru
+        if (!$process.WaitForExit(700000)) { throw "Editor still running. See $log" }
+        $report = Get-Content -Raw -LiteralPath $log
+        if ($process.ExitCode -ne 0 -or $report -notmatch 'Location trainer LKCTRE' -or
+            $report -notmatch 'Result=\{Success\} Name=\{OfflineStart\}' -or
+            $report -notmatch 'Result=\{Success\} Name=\{Storage\}') { throw "Location check failed. See $log" }
+        Write-Output "Passed $phase   $log"
+      }
+    } finally { $env:FLYING_DATA_ROOT = $previousRoot }
+    return
+  }
+  if ($Check -or $Direct -or $ColdDark -or $Replay -or !(Test-Path -LiteralPath $catalog)) {
+    $params += '-LKCTREFlight'
+  } else {
+    $params += '-FlightMenu'
+  }
   if ($Check) {
     Invoke-FlightTool cmake @('--build',"$jsb\flight",'--config','Release','--target','TrainerRig')
     Invoke-FlightTool $python @("$PSScriptRoot\verify_trainer.py")

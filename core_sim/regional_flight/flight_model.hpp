@@ -42,6 +42,7 @@ using Vec = FGColumnVector3;
 
 struct Surface final : FGGroundCallback
 {
+  FlightRoute route{};
   Vec origin, east, south, up;
   std::vector<Point> vertices;
   std::vector<Face> faces;
@@ -119,7 +120,16 @@ struct Surface final : FGGroundCallback
       return {a.z + bz * u + cz * v, (bz * cy - cz * by) / det, (cz * bx - bz * cx) / det,
               *it >= runwayStart};
     }
-    throw std::runtime_error("Outside LKCTRE surface");
+    // Prefer detailed terrain and runway contact wherever the pilot has a triangle.
+    // The catalog sampler uses the same verified grid as the streamed visual mesh.
+    double z, zx, zy;
+    if (route.height && route.height(route.context, x, y, &z))
+    {
+      const auto dx = route.height(route.context, x + 2, y, &zx) ? (zx - z) / 2. : 0.;
+      const auto dy = route.height(route.context, x, y + 2, &zy) ? (zy - z) / 2. : 0.;
+      return {z, dx, dy, false};
+    }
+    throw std::runtime_error("Outside installed flight surface");
   }
   Vec local(const FGLocation &pos) const
   {

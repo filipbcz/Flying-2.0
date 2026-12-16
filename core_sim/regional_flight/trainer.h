@@ -30,7 +30,7 @@ struct TrainerCommand
            bags >= 0 && bags <= 54 && left >= 0 && left <= 75 && right >= 0 && right <= 75 && selector >= 0 &&
            selector <= 3 && unsigned(alternator) <= 1 && unsigned(avionics) <= 1 && unsigned(magnetos) <= 3 &&
            unsigned(manual) <= 1 && unsigned(crank) <= 1 && unsigned(ap) <= 2 && unsigned(heading) < 360 &&
-           altitude >= 400 && altitude <= 4000 && unsigned(waypoint) < 5 && com >= 118000 && com <= 136975 &&
+           altitude >= 400 && altitude <= 4000 && unsigned(waypoint) < 6 && com >= 118000 && com <= 136975 &&
            standby >= 118000 && standby <= 136975 && unsigned(volume) <= 10 && faults < 2048 &&
            unsigned(gps) <= 1 && unsigned(radio) <= 1;
   }

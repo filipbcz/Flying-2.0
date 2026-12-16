@@ -11,6 +11,16 @@ class AFlyingRegionalWorld;
 struct FRegionalFlight
 {
   static bool Requested();
+#if WITH_EDITOR
+  static class AFlyingCoreSimAircraftActor* Launch(UWorld& World, const TSharedPtr<FRegionalFlight>& Trainer);
+#endif
+  bool Ready() const { return Model && !bFinished; }
+  bool bFromMenu = false, bColdStart = false;
+  FString Departure, Destination;
+  FVector2D TargetLonLat{};
+  FlightRoute Route{};
+  TFunction<bool(double,double,double&)> CatalogHeight;
+  TArray<FVector2D> Boundary;
   static bool BindSurroundings(AFlyingRegionalWorld &Region);
   ~FRegionalFlight();
   void Start(AActor &Owner);

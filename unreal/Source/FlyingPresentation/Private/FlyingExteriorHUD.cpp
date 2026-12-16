@@ -324,7 +324,7 @@ struct FExteriorDisplay
     Bar(Width - 264, Y + 13, TEXT("TRIM"), Input.trim, true);
   }
 
-  void Conditions(const FString &Status, const FString &Sky, const FlightWeather &Weather,
+  void Conditions(const FString &Location, const FString &Status, const FString &Sky, const FlightWeather &Weather,
                   const FString &Time, const FString &Rate)
   {
     Rect(22, 20, 298, 56, Glass, 10);
@@ -335,7 +335,7 @@ struct FExteriorDisplay
       Line({48. + S * 12, 61}, {48. + S * 6, 35}, 2.5, Mint);
     for (int I = 0; I < 3; ++I)
       Rect(47, 36 + 9 * I, 2, 5, White);
-    Label(TEXT("LKCTRE   /   RWY 15"), 140, 37, 13, Ice);
+    Label(Location, 140, 37, 13, Ice);
     Label(Status, 140, 57, 16, Status == TEXT("FLIGHT") ? Mint : White);
 
     const double Speed = FMath::Sqrt(FMath::Square(Weather.wind[0]) + FMath::Square(Weather.wind[1])) * Knots;
@@ -364,7 +364,7 @@ void AFlyingFlightHUD::DrawExterior()
     return;
   FExteriorDisplay Display(*Canvas);
   Display.Compass(Flight.heading);
-  Display.Conditions(Status, Sky, Weather, LocalTime, TimeRate);
+  Display.Conditions(FlightLabel(), Status, Sky, Weather, LocalTime, TimeRate);
   Display.Tape(true, Flight.airspeed * Knots, Flight.groundSpeed * Knots);
   Display.Tape(false, Flight.agl, AltitudeMsl);
   Display.Attitude(Flight.roll, Flight.pitch);

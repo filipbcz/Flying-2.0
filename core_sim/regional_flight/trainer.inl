@@ -65,7 +65,8 @@ void localWind(FlightWeather &w, int ticks, int season)
                        : season == 1 ? 1.
                                      : .64);
   double vertical = 0;
-  if (h > 4 && h < 1800)
+  const bool mapped = std::max(std::abs(x), std::abs(y)) < 6144.;
+  if (mapped && h > 4 && h < 1800)
   {
     const double plume = field(x - e * h * .13, y + n * h * .13, &Cell::heat) / 80.;
     vertical = convection * plume * (1.9 + .45 * std::sin(elapsed * .26 + x * .007)) * unit((h - 4) / 75) *
@@ -73,7 +74,7 @@ void localWind(FlightWeather &w, int ticks, int season)
   }
   z.thermal = vertical;
   z.wake = 0;
-  if (speed > .2 && h < 500)
+  if (mapped && speed > .2 && h < 500)
   {
     double local = field(x, y, &Cell::height);
     for (double d : {36., 108., 264.})
@@ -163,10 +164,12 @@ void electrical(const TrainerCommand &c, unsigned switches, const FlightInput &s
 void autopilot(FlightInput &a, const TrainerCommand &c)
 {
   auto &s = systems;
-  const auto *fix = TrainerFixes[c.waypoint];
-  s.waypointEast = fix[0];
-  s.waypointSouth = fix[1];
-  double east = fix[0] - prior.east, north = prior.south - fix[1];
+  const bool toAirport = c.waypoint == std::size(TrainerFixes);
+  if (toAirport && !ground->route.height)
+    throw std::invalid_argument("No catalog destination");
+  s.waypointEast = toAirport ? ground->route.east : TrainerFixes[c.waypoint][0];
+  s.waypointSouth = toAirport ? ground->route.south : TrainerFixes[c.waypoint][1];
+  double east = s.waypointEast - prior.east, north = prior.south - s.waypointSouth;
   s.distance = std::hypot(east, north);
   s.bearing = std::fmod(360. + std::atan2(east, north) * deg, 360.);
   if (!c.ap)

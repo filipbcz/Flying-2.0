@@ -38,6 +38,65 @@ Fixed pilot origin and Saved/Flying/PilotRegion path defaults are removed. Depre
 presentation settings remain empty/zero for serialized asset compatibility; world
 consumers must migrate to the shared selected configuration, not establish selection.
 
+## Flight menu
+
+Open `unreal/Flying.uproject` and play FlyingStartup. In a checkout configured for
+regional preview use `-FlightMenu` to open the menu instead. The editor accepts
+`-FlightCatalog=<absolute path to catalog.json>` or a local repository at
+`unreal/Saved/Flying/Locations`. The Shipping build reads the trusted catalog
+from `Config/Locations` next to the game. Terrain and airport installations live
+under `FLYING_DATA_ROOT/Locations/installed`, with `Saved/Flying` as the default
+data root. Press M to return from a flight.
+
+Generate the repository on a data preparation machine with the regional pipeline
+dependencies and existing installed regions. Use a fresh output directory for
+a new publication. Each input must have a checked installation manifest, official
+transformation grids, LOD 0 height grids, georeferenced orthophoto and airport data.
+
+```powershell
+python Tools/data_pipeline/build_location_catalog.py unreal/Saved/Flying/Locations C:\Data\RegionA C:\Data\RegionB
+```
+
+Use `--terrain-only <region>` for extra coverage between airports. With
+`--base-url https://<host>/<objects-directory>`, place the hash-named files from
+`objects/` in that HTTPS directory. Stage only `catalog.json` and `previews/` in
+`unreal/Config/Locations` before building. For local media keep `objects/` alongside
+the index and omit the URL. The menu fetches missing data only on explicit request.
+The catalog and preview images are generated data outside source control.
+
+The menu determines route coverage on a common geographic grid. Shared vertices
+use the first supplied region's samples. The runtime verifies SHA-256 on install
+and when loading cells. It uses the departure package for CoreSim start eligibility
+and streams the surrounding elevation and imagery from installed cells, including
+those supplied by other regions. An airborne departure with a destination starts
+on the initial bearing to that airport. Airport ground eligibility still requires
+the verified contact surface.
+
+With the local LKCTRE training assets and DLL present, the editor uses the same
+Flying Trainer One for LKCTRE and LKUO. Catalog selection and route coverage
+are checked first. The training surface has its own managed manifest and is
+validated independently against the detailed scene. The two optional LKCTRE
+strip starts explicitly select the experimental simulator surface. They do
+not change the catalog's ground eligibility. LKUO remains airborne only.
+
+Within the detailed mesh the resident contact triangles take precedence.
+Outside it the trainer queries the same verified elevation triangles used by
+the streamed imagery. A terrain gap ends a flight. GPS overlays the local chart
+on the installed catalog previews. M reloads the level to release aircraft,
+weather, audio and streamed terrain. Other regions retain the normal CoreSim
+catalog path. See the [trainer controls](../Tools/WorldIntegration/TRAINER.md).
+
+Run `Tools\WorldIntegration\run_lkctre_flight.ps1 -MenuCheck` with the private
+two-location offline catalog to test the crossing and repeated M returns.
+This uses a separate store in `.forgemind-tmp/location-check`. Both this store
+and the actual installed data stay outside Git.
+
+For an isolated test run, point `FLYING_DATA_ROOT` at a new temporary directory,
+start UnrealEditor with `-game -FlightCatalog=<path> -ExecCmds="Automation RunTests Flying.Presentation.Locations." -TestExit="Automation Test Queue Empty"`.
+The storage test checks interruption, repair and coverage gaps. For the private
+two-airport catalog with LKCTRE first, add `-TestLKUO` to fly through to LKUO.
+Use `-LocationCaptures` for screenshots.
+
 ## Focused verification
 
 Run `cmake -P Tools/ScenarioPackageIntegration/validate_native.cmake` for the

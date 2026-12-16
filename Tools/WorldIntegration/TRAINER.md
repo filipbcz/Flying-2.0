@@ -2,13 +2,22 @@
 
 Tento návod popisuje ovládání hry. Vztahuje se na lokální let v oblasti LKCTRE. Pro skutečné létání používej příručku konkrétního letadla.
 
-Spuštění z kořene integrovaného projektu po sestavení
+## Výběr lokality
+
+Spusť `Tools\WorldIntegration\run_lkctre_flight.ps1`. Pokud je nainstalovaný katalog, otevře se české menu. V **Lokality** se připravují balíčky. V **Létat** vyber odlet a případně **Přidat cíl**. Hra zkontroluje i terén mezi oběma letišti. **M** ukončí let a vrátí tě do nabídky.
+
+- **Česká Třebová (LKCTRE)** nabízí start ve vzduchu a dvě výslovně cvičné volby pro místní neověřenou plochu. U rychlého startu na dráze stiskni **I**. Ruční start otevírá let s vypnutou elektrikou a motorem.
+- **Ústí nad Orlicí (LKUO)** nabízí start ve vzduchu. Zdejší balíček obsahuje výšky a ortofoto. Nemá detailní 3D letiště a ověřený povrch dráhy.
+- Ve vzduchu začínáš 450 m nad referenční výškou zvoleného startu. S cílem autopilot sleduje trasu přes GPS, bez cíle drží kurz. **Z** přepne na ruční řízení. Volba cíle na zemi nastaví GPS a nechá řízení na tobě.
+- Let z menu zapisuje telemetrii do `unreal\Saved\LKCTREFlight\location.csv`. Záznam `last.bin` a přehrávání `-Replay` patří přímému startu přes `-Direct` nebo `-ColdDark`.
+
+Přímé spuštění s ručním startem z kořene integrovaného projektu po sestavení
 
 ```powershell
 .\Tools\WorldIntegration\run_lkctre_flight.ps1 -ColdDark
 ```
 
-Bez přepínače `-ColdDark` zůstává rychlý start klávesou **I**. Další ruční let přepíše záznam `last.bin`. Automatická kontrola používá vlastní soubory.
+Přepínač `-Direct` zachovává rychlý start klávesou **I**. Další přímý let přepíše záznam `last.bin`. Automatická kontrola používá vlastní soubory.
 
 ## Panel F7
 

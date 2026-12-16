@@ -288,8 +288,13 @@ void AFlyingCoreSimAircraftActor::BeginPlay()
 {
   Super::BeginPlay();
 
-  if (FRegionalFlight::Requested())
+  if (CoreSimComponent->UsesTrainer())
   {
+    EngineAudio->Stop();
+    CabinAudio->Stop();
+    PropellerAudio->Stop();
+    DamageAudio->Stop();
+    AirflowAudio->Stop();
     AddTickPrerequisiteComponent(CoreSimComponent);
     if(!LoadTrainer())
     {
@@ -316,7 +321,7 @@ void AFlyingCoreSimAircraftActor::Tick(float DeltaSeconds)
 {
   Super::Tick(DeltaSeconds);
   UpdatePresentationFromCoreSim();
-  if (!FRegionalFlight::Requested())
+  if (!CoreSimComponent->UsesTrainer())
     QueueProceduralAudio(DeltaSeconds);
   if (PropellerMesh && CoreSimComponent)
   {
@@ -727,7 +732,7 @@ bool AFlyingCoreSimAircraftActor::IsCockpitEngineRunning(
 void AFlyingCoreSimAircraftActor::UpdateCockpitFromInstruments(
   const FFlyingAircraftInstrumentSnapshot& Instruments)
 {
-  if (FRegionalFlight::Requested() && InstrumentReadouts.Num()>=4)
+  if (CoreSimComponent->UsesTrainer() && InstrumentReadouts.Num()>=4)
   {
     InstrumentReadouts[0]->SetText(FText::FromString(FString::Printf(TEXT("IAS %.0f kt"),Instruments.IndicatedAirspeedMetersPerSecond*1.94384)));
     InstrumentReadouts[1]->SetText(FText::FromString(FString::Printf(TEXT("HDG %03.0f"),Instruments.MagneticHeadingDegrees)));
@@ -766,7 +771,7 @@ void AFlyingCoreSimAircraftActor::UpdateCockpitFromInstruments(
   }
 
   UpdateLighting(Instruments);
-  if (!FRegionalFlight::Requested())
+  if (!CoreSimComponent->UsesTrainer())
     UpdateAudio(Instruments);
   UpdateCamera();
 }
@@ -774,7 +779,7 @@ void AFlyingCoreSimAircraftActor::UpdateCockpitFromInstruments(
 void AFlyingCoreSimAircraftActor::UpdateLighting(
   const FFlyingAircraftInstrumentSnapshot& Instruments)
 {
-  if (FRegionalFlight::Requested()) return;
+  if (CoreSimComponent->UsesTrainer()) return;
   const bool bPoweredNightPanel = bNightLightingEnabled && Instruments.Electrical.bBatteryOnline;
   if (CockpitFloodLight)
   {

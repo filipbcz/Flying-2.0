@@ -1,4 +1,5 @@
 #include "RegionalFlight.h"
+#include "CesiumGeoreference.h"
 #include "Camera/CameraActor.h"
 #include "Components/AudioComponent.h"
 #include "Camera/CameraComponent.h"
@@ -60,6 +61,7 @@ bool FRegionalFlight::BindSurroundings(AFlyingRegionalWorld &Region)
 
 FRegionalFlight::~FRegionalFlight()
 {
+  if (bFromMenu && Telemetry) Telemetry->Flush();
   if (Model)
     Close(Model);
   if (Library)
@@ -105,12 +107,50 @@ void FRegionalFlight::Start(AActor &Owner)
     Finish(false);
     return;
   }
+  if (bFromMenu)
+  {
+    auto* Geo = ACesiumGeoreference::GetDefaultGeoreference(&Owner);
+    auto SetRoute = reinterpret_cast<decltype(&SetFlightRoute)>(FPlatformProcess::GetDllExport(Library,TEXT("SetFlightRoute")));
+    if (!Geo || !SetRoute || !CatalogHeight || !Scene->FlightLandscape)
+    {
+      Finish(false);
+      return;
+    }
+    Boundary = Scene->FlightLandscape->Boundary;
+    Route.context = this;
+    Route.height = [](void* Context,double X,double Y,double* Z)
+    {
+      return static_cast<FRegionalFlight*>(Context)->CatalogHeight(X,Y,*Z);
+    };
+    if (!Destination.IsEmpty())
+    {
+      const auto Target = Geo->TransformLongitudeLatitudeHeightPositionToUnreal(FVector(TargetLonLat.X,TargetLonLat.Y,450.));
+      Route.east = Target.X * .01;
+      Route.south = Target.Y * .01;
+      Command.waypoint = 5;
+      bMovingMap = true;
+    }
+    if (!SetRoute(Model,&Route))
+    {
+      Finish(false);
+      return;
+    }
+    if (Route.airborne)
+    {
+      Controls = FlightInput{.69,0,0,0,0,0,0,0,1};
+      Panel.State.Toggle(TrainerPanel::Park);
+      Command.heading = (FMath::RoundToInt(Route.heading)+360)%360;
+      Command.altitude = FMath::Clamp(FMath::RoundToInt(Route.altitude),400,4000);
+      Command.ap = Destination.IsEmpty() ? 1 : 2;
+    }
+    UE_LOG(LogTemp, Display, TEXT("Location trainer %s -> %s  airborne=%d cold=%d  target %.1f %.1f"), *Departure,*Destination,Route.airborne,bColdStart,Route.east,Route.south);
+  }
   FParse::Value(FCommandLine::Get(), TEXT("Stick="), Joystick);
   FParse::Value(FCommandLine::Get(), TEXT("Pedals="), Pedals);
   bReplay = bCheck || FParse::Param(FCommandLine::Get(), TEXT("FlightReplay"));
   if (!bCheck && !bInputCheck)
   {
-    if (FParse::Param(FCommandLine::Get(), TEXT("ColdDark")))
+    if (bFromMenu ? bColdStart : FParse::Param(FCommandLine::Get(), TEXT("ColdDark")))
       SetCold();
     double StartHour = 12.;
     FParse::Value(FCommandLine::Get(), TEXT("StartHour="), StartHour);
@@ -161,7 +201,7 @@ void FRegionalFlight::Start(AActor &Owner)
       return;
     }
   }
-  else
+  else if (!bFromMenu)
   {
     Recorder.Reset(IFileManager::Get().CreateFileWriter(
         *(Folder() / (bInputCheck ? TEXT("input.bin") : TEXT("last.bin")))));
@@ -173,7 +213,7 @@ void FRegionalFlight::Start(AActor &Owner)
     WriteLine(*Recorder, Sha + TEXT("LKFLT003"));
   }
   Telemetry.Reset(IFileManager::Get().CreateFileWriter(
-      *(Folder() / (bCheck        ? TEXT("check.csv")
+      *(Folder() / (bFromMenu ? TEXT("location.csv") : bCheck        ? TEXT("check.csv")
                     : bInputCheck ? (bReplay ? TEXT("input-replay.csv") : TEXT("input.csv"))
                     : bReplay     ? TEXT("replay.csv")
                                   : TEXT("last.csv")))));
@@ -415,6 +455,7 @@ void FRegionalFlight::Tick(AActor &Owner, double Delta, FFlyingCoreSimStateSnaps
       return;
     }
   }
+  if (bFinished && bFromMenu) return;
   if (bFinished)
   {
     GEngine->AddOnScreenDebugMessage(401, 1, FColor::Yellow, TEXT("LKCTRE   Flight ended   |   R   Restart"));
@@ -894,6 +935,7 @@ void FRegionalFlight::Tick(AActor &Owner, double Delta, FFlyingCoreSimStateSnaps
                   Z.alternator, Z.cht, Z.oil, Z.psi, Z.derate, Z.alpha, Z.spin, Z.induced, Z.thermal, Z.wake,
                   Z.crosswind, Z.impact, Z.bounces, Z.ap, Z.gps, Z.com, Command.com, Command.faults, Z.flaps,
                   Z.starter, Command.magnetos, Command.selector, Command.manual));
+      if (bFromMenu && Steps % 240 == 0) Telemetry->Flush();
     }
     if (!bReplay && Command.ap && !Panel.Instruments.ap)
     {
@@ -967,6 +1009,8 @@ void FRegionalFlight::Tick(AActor &Owner, double Delta, FFlyingCoreSimStateSnaps
       HUD->bShow = !HUD->bShow;
     static const TCHAR *Presets[] = {TEXT("CLEAR"), TEXT("SCATTERED"), TEXT("RAIN"), TEXT("FOG"),
                                      TEXT("STORM"), TEXT("SHOWERS"),   TEXT("SNOW")};
+    HUD->Departure = Departure;
+    HUD->Destination = Destination;
     HUD->bMovingMap = bMovingMap || (bCheck && Steps == 240 * 96);
     HUD->SystemPage = SystemPage;
     HUD->SystemRow = SystemRow;

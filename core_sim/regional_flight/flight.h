@@ -56,6 +56,18 @@ struct FlightState
 #define FLIGHT_API extern "C"
 #endif
 FLIGHT_API void *OpenFlight(const char *root, const char *surface, const char *manifest, char *error);
+// Optional catalog support, scoped to a single flight. Coordinates use the detailed
+// scene's east/south/up tangent frame in metres. Failure means no installed terrain.
+using FlightHeight = bool (*)(void *, double, double, double *);
+struct FlightRoute
+{
+  void *context = nullptr;
+  FlightHeight height = nullptr;
+  double latitude = 0, longitude = 0, altitude = 0, heading = 0;
+  bool airborne = false;
+  double east = 0, south = 0;
+};
+FLIGHT_API int SetFlightRoute(void *context, const FlightRoute *route);
 FLIGHT_API int StepFlight(void *context, const FlightInput *controls, FlightState *state);
 FLIGHT_API int StepWeatherFlight(void *context, const FlightInput *controls, FlightState *state,
                                  FlightSky preset, FlightWeather *weather);

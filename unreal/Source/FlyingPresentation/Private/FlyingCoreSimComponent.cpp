@@ -1375,9 +1375,8 @@ UFlyingCoreSimComponent::~UFlyingCoreSimComponent() = default;
 void UFlyingCoreSimComponent::BeginPlay()
 {
   Super::BeginPlay();
-  if (FRegionalFlight::Requested())
+  if (RegionalFlight)
   {
-    RegionalFlight = MakeShared<FRegionalFlight>();
     RegionalFlight->Start(*GetOwner());
     return;
   }
@@ -1416,7 +1415,8 @@ void UFlyingCoreSimComponent::TickComponent(
 
   if (RegionalFlight)
   {
-    RegionalFlight->Tick(*GetOwner(), DeltaTime, CurrentSnapshot, CurrentImmutableSnapshot, CurrentInstrumentSnapshot);
+    if (bAutoAdvance || !CurrentSnapshot.bValid)
+      RegionalFlight->Tick(*GetOwner(), DeltaTime, CurrentSnapshot, CurrentImmutableSnapshot, CurrentInstrumentSnapshot);
     return;
   }
 

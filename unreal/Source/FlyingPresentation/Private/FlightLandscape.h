@@ -15,6 +15,7 @@ public:
   void Update(AFlyingRegionalWorld &Region, const FVector &Eye);
   void Conditions(const FVector &Eye, double Seconds, const FlightWeather &W, const FlightClimate &C,
                   float Day);
+  TArray<FVector2D> Boundary;
   bool OnAsphalt(double East, double South) const;
   void UpdateLighting(const FVector &Eye, float Elevation, double Hours);
 

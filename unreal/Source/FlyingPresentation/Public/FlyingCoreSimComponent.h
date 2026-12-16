@@ -23,6 +23,8 @@ public:
   UFlyingCoreSimComponent(FVTableHelper& Helper);
   ~UFlyingCoreSimComponent() override;
 
+  void SetTrainer(const TSharedPtr<struct FRegionalFlight>& Trainer) { RegionalFlight = Trainer; }
+  bool UsesTrainer() const { return RegionalFlight.IsValid(); }
   void BeginPlay() override;
   void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
   void TickComponent(

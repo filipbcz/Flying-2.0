@@ -272,6 +272,17 @@ bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder,
     Surface.Serialize(Terrain.Points.GetData(), 12 * N);
     Surface.Serialize(Terrain.Faces.GetData(), 12 * T);
     Surface.Serialize(Terrain.UV.GetData(), 8 * N);
+    // Keep the true, rotated footprint for blending neighbouring catalog cells.
+    Boundary.SetNumZeroed(4);
+    for (int32 I=0; I<N; ++I)
+    {
+      const auto UV = Terrain.UV[I];
+      if ((UV.X == 0 || UV.X == 1) && (UV.Y == 0 || UV.Y == 1))
+      {
+        const auto Point = Terrain.Points[I];
+        Boundary[UV.Y == 0 ? int(UV.X) : 3 - int(UV.X)] = FVector2D(Point.X, Point.Y);
+      }
+    }
   }
   Bytes.Empty();
   int32 Start = 0, First = 0, Trees = 0, Plants = 0;

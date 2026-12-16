@@ -58,6 +58,7 @@ class FLYINGPRESENTATION_API AFlyingRegionalWorld : public AActor
   GENERATED_BODY()
 public:
   AFlyingRegionalWorld();
+  bool bTrainerScene = false;
   TSharedPtr<class FFlightLandscape> FlightLandscape;
   void BeginPlay() override;
   void Tick(float DeltaSeconds) override;

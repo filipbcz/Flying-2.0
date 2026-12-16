@@ -1,4 +1,6 @@
 #include "FlyingFlightHUD.h"
+#include "CesiumGeoreference.h"
+#include "LocationCatalog.h"
 #include "RegionalFlight.h"
 #include "Components/AudioComponent.h"
 #include "Engine/Canvas.h"
@@ -52,6 +54,7 @@ UTexture2D *MakeChart()
       C.G += 19;
       C.B += 12;
     }
+    if (Cell[2] == 6) C.A = 0;
     Pixels[I] = C;
   }
   Bulk.Unlock();
@@ -320,7 +323,7 @@ void FRegionalFlight::DeckInput(APlayerController &PC)
       C.gps ^= 1;
       break;
     case 1:
-      Cycle(C.waypoint, 5);
+      Cycle(C.waypoint, Destination.IsEmpty() ? 5 : 6);
       break;
     case 2:
       Cycle(C.ap, 3);
@@ -378,6 +381,48 @@ void FRegionalFlight::DeckInput(APlayerController &PC)
     C.faults ^= 1u << I;
 }
 
+void AFlyingFlightHUD::LoadCatalogMap(const flying::locations::Catalog& Data, const ACesiumGeoreference& Geo)
+{
+  using namespace flying::locations;
+  CatalogMaps.Reset();
+  MapBounds.Reset();
+  for (const auto& [Key, Area] : Data.packages)
+  {
+    if (Area.starts.empty() || Area.cells.empty()) continue;
+    FIntPoint Min(MAX_int32, MAX_int32), Max(MIN_int32, MIN_int32);
+    for (const auto& [Col, Row] : Area.cells)
+    {
+      Min.X = FMath::Min(Min.X, Col);
+      Min.Y = FMath::Min(Min.Y, Row);
+      Max.X = FMath::Max(Max.X, Col+1);
+      Max.Y = FMath::Max(Max.Y, Row+1);
+    }
+    const auto Path = Data.source.parent_path() / "previews" / Key;
+    const auto Size = (Max-Min)*32;
+    TArray<uint8> Pixels;
+    if (Size.X <= 0 || Size.Y <= 0 || Size.X > 4096 || Size.Y > 4096 ||
+        !FFileHelper::LoadFileToArray(Pixels, Path.c_str()) || Pixels.Num() != Size.X * Size.Y * 4) continue;
+    auto* Texture = UTexture2D::CreateTransient(Size.X,Size.Y,PF_B8G8R8A8);
+    auto& Bulk = Texture->GetPlatformData()->Mips[0].BulkData;
+    FMemory::Memcpy(Bulk.Lock(LOCK_READ_WRITE), Pixels.GetData(), Pixels.Num());
+    Bulk.Unlock();
+    Texture->NeverStream = true;
+    Texture->UpdateResource();
+    const auto Local = [&](int Col,int Row)
+    {
+      auto P = Geo.TransformLongitudeLatitudeHeightPositionToUnreal(FVector(double(Col)/columns,double(Row)/rows,450.));
+      return FVector2D(P.X, P.Y)*.01;
+    };
+    CatalogMaps.Add(Texture);
+    MapBounds.Emplace(Local(Min.X,Max.Y),Local(Max.X,Min.Y));
+  }
+}
+
+const TCHAR* AFlyingFlightHUD::FixName(int Index) const
+{
+  return Index == UE_ARRAY_COUNT(Fix) ? *Destination : Fix[Index];
+}
+
 double AFlyingFlightHUD::DrawChart(float CenterX, float CenterY, float Size)
 {
   const float S = Size / 330.f, X = CenterX - 798 * S, Y = CenterY - 320 * S;
@@ -399,19 +444,25 @@ double AFlyingFlightHUD::DrawChart(float CenterX, float CenterY, float Size)
   const double Map = FMath::Max(Z.distance * 2.35, 4500.);
   constexpr double CX = 798, CY = 320;
   const double K = 330. / Map;
-  if (Chart)
+  auto DrawLayer = [&](UTexture2D* Tile, FVector2D Origin, FVector2D Extent)
   {
-    const double U = .5 + (Flight.east - Map * .5) / 12288., V = .5 + (Flight.south - Map * .5) / 12288.;
-    double L = FMath::Max(0., U), T = FMath::Max(0., V);
-    double A = FMath::Min(1., U + Map / 12288.) - L, B = FMath::Min(1., V + Map / 12288.) - T;
+    if (!Tile || Extent.X <= 0 || Extent.Y <= 0) return;
+    const double U = (Flight.east - Map*.5 - Origin.X)/Extent.X;
+    const double V = (Flight.south - Map*.5 - Origin.Y)/Extent.Y;
+    const double L = FMath::Max(0., U), T = FMath::Max(0., V);
+    const double A = FMath::Min(1., U + Map/Extent.X) - L;
+    const double B = FMath::Min(1., V + Map/Extent.Y) - T;
     if (A > 0 && B > 0)
-      DrawTexture(Chart, X + S * (CX - 165 + (L - U) * 12288 * K), Y + S * (CY - 165 + (T - V) * 12288 * K),
-                  S * A * 12288 * K, S * B * 12288 * K, L, T, A, B, FLinearColor::White, BLEND_Opaque);
-  }
+      DrawTexture(Tile, X + S * (CX - 165 + (L - U) * Extent.X * K), Y + S * (CY - 165 + (T - V) * Extent.Y * K),
+                  S * A * Extent.X * K, S * B * Extent.Y * K, L, T, A, B, FLinearColor::White, BLEND_Translucent);
+  };
+  for (int I=0; I<CatalogMaps.Num(); ++I)
+    DrawLayer(CatalogMaps[I],MapBounds[I].Min, MapBounds[I].GetSize());
+  DrawLayer(Chart, {-6144.,-6144.}, {12288.,12288.});
   const double X1 = CX + K * (Z.waypointEast - Flight.east), Y1 = CY + K * (Z.waypointSouth - Flight.south);
   Line(CX, CY, X1, Y1, FLinearColor(1, .18, .81), 2);
   Rect(X1 - 4, Y1 - 4, 8, 8, Gold);
-  Text(FMath::Min(CX + 82, X1 + 8), Y1 - 8, Fix[C.waypoint], White, .99);
+  Text(FMath::Min(CX + 82, X1 + 8), Y1 - 8, FixName(C.waypoint), White, .99);
   const double Ax = CX - Flight.east * K, Ay = CY - Flight.south * K;
   if (FMath::Abs(Ax - CX) < 160 && FMath::Abs(Ay - CY) < 160)
     Line(Ax - 95 * K, Ay - 147 * K, Ax + 95 * K, Ay + 147 * K, White, 4);
@@ -444,7 +495,7 @@ void AFlyingFlightHUD::DrawAnnunciator()
   const bool Alert = !A.IsEmpty();
   if (!Alert)
     A = !RadioMessage.IsEmpty() ? RadioMessage
-        : Z.ap == 2 ? FString::Printf(TEXT("AP   GPS   %s    /    %d M"), Fix[Setup.waypoint], Setup.altitude)
+        : Z.ap == 2 ? FString::Printf(TEXT("AP   GPS   %s    /    %d M"), FixName(Setup.waypoint), Setup.altitude)
         : Z.ap == 1 ? FString::Printf(TEXT("AP   HDG   %03d    /    %d M"), Setup.heading, Setup.altitude)
                     : TEXT("F7   SYSTEMS     G   GPS     K   COM");
   const float S = DeckScale(Canvas->SizeX, Canvas->SizeY);
@@ -456,7 +507,7 @@ void AFlyingFlightHUD::DrawAnnunciator()
       DrawText(Label, FLinearColor(.55, .95, .89), Left + 3 * S, Top + Offset * S, GEngine->GetMediumFont(),
                .95 * S);
     };
-    Caption(-22, Z.gps ? FString::Printf(TEXT("GPS   /   %s         N UP"), Fix[Setup.waypoint])
+    Caption(-22, Z.gps ? FString::Printf(TEXT("GPS   /   %s         N UP"), FixName(Setup.waypoint))
                        : FString(TEXT("GPS   /   NO SIGNAL")));
     if (Z.gps)
     {
@@ -495,7 +546,7 @@ void AFlyingFlightHUD::DrawDeck()
   auto Sw = [&](int bit) { return bool(Switches & (1u << bit)); };
   Rect(0, 0, 1080, 640, Ink);
   Rect(0, 0, 5, 45, Aqua);
-  Text(23, 11, TEXT("TRAINER   /   LKCTRE"), White, 1.34);
+  Text(23, 11, Departure.IsEmpty() ? TEXT("TRAINER   /   LKCTRE") : FlightLabel(), White, 1.34);
   Text(345, 13,
        FString::Printf(TEXT("%.0f KT      %.0f M MSL     %03.0f HDG      %.0f RPM"),
                        Flight.airspeed * 1.94384, Z.msl, Flight.heading, Flight.rpm),
@@ -562,7 +613,7 @@ void AFlyingFlightHUD::DrawDeck()
   else if (SystemPage == 1)
   {
     Entry(TEXT("GPS receiver"), On(C.gps));
-    Entry(TEXT("Direct to"), Fix[C.waypoint]);
+    Entry(TEXT("Direct to"), FixName(C.waypoint));
     Entry(TEXT("Autopilot"), Modes[C.ap], C.ap && !Z.ap);
     Entry(TEXT("Heading"), N(C.heading, TEXT("DEG")));
     Entry(TEXT("Altitude MSL"), N(C.altitude, TEXT("M")));

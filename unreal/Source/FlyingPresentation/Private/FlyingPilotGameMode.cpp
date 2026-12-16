@@ -1,6 +1,8 @@
 #include "FlyingPilotGameMode.h"
 #include "RegionalFlight.h"
 #include "FlyingFlightHUD.h"
+#include "FlyingCoreSimComponent.h"
+#include "FlyingLocationMenu.h"
 
 #include "CesiumGeoreference.h"
 #include "Engine/World.h"
@@ -48,23 +50,23 @@ void FrameRegionalPreview(UWorld& World, AFlyingRegionalWorld& Region, const USt
     Region.GetLoadedMeshCount(), Region.GetVegetationInstanceCount(), Region.GetGrassInstanceCount(), *Camera.ToString());
 }
 
-void StartRegionalPreview(UWorld& World)
+AFlyingCoreSimAircraftActor* StartRegionalPreview(UWorld& World, const TSharedPtr<FRegionalFlight>& Trainer)
 {
   const FString Marker = FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.asset");
   FString AssetPath;
-  if (FRegionalFlight::Requested())
+  if (Trainer)
     AssetPath = TEXT("/Game/Flying/RegionalPreview/LKCTRE/DA_RegionalWorld.DA_RegionalWorld");
   else if (!FFileHelper::LoadFileToString(AssetPath, *Marker))
   {
     UE_LOG(LogTemp, Error, TEXT("Regional preview asset marker is missing. Run the regional preview authoring script."));
-    return;
+    return nullptr;
   }
   AssetPath.TrimStartAndEndInline();
   if (!AssetPath.StartsWith(TEXT("/Game/Flying/RegionalPreview/")) ||
       !AssetPath.EndsWith(TEXT("/DA_RegionalWorld.DA_RegionalWorld")))
   {
     UE_LOG(LogTemp, Error, TEXT("Invalid regional preview asset path"));
-    return;
+    return nullptr;
   }
   auto* Assets = LoadObject<UFlyingRegionalWorldAssets>(nullptr, *AssetPath);
   UStaticMesh* Terrain = nullptr;
@@ -82,33 +84,33 @@ void StartRegionalPreview(UWorld& World)
   if (!Terrain || Assets->PackageId.IsEmpty())
   {
     UE_LOG(LogTemp, Error, TEXT("Regional preview requires a saved detail mesh"));
-    return;
+    return nullptr;
   }
 
   FString Diagnostic;
   const FString DataRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/managed"));
   const FString PackageMarker = FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.package");
   FString Package = TEXT("regional-airport-navigation");
-  if (!FRegionalFlight::Requested() && FPaths::FileExists(PackageMarker))
+  if (!Trainer && FPaths::FileExists(PackageMarker))
   {
     if (!FFileHelper::LoadFileToString(Package, *PackageMarker))
     {
       UE_LOG(LogTemp, Error, TEXT("Could not read the regional preview package marker"));
-      return;
+      return nullptr;
     }
     Package.TrimStartAndEndInline();
     if (Package.IsEmpty() || Package == TEXT(".") || Package == TEXT("..") || FPaths::GetCleanFilename(Package) != Package
       || FPaths::IsDrive(Package))
     {
       UE_LOG(LogTemp, Error, TEXT("Invalid regional preview package directory"));
-      return;
+      return nullptr;
     }
   }
   if (!UFlyingInstalledPackageLibrary::SelectInstalledPackage(
     DataRoot, Package, Assets->ManifestSha256, Diagnostic))
   {
     UE_LOG(LogTemp, Error, TEXT("Regional preview package selection failed: %s"), *Diagnostic);
-    return;
+    return nullptr;
   }
 
   if (ACesiumGeoreference* Georeference = ACesiumGeoreference::GetDefaultGeoreference(&World))
@@ -128,25 +130,37 @@ void StartRegionalPreview(UWorld& World)
   if (!Region)
   {
     UE_LOG(LogTemp, Error, TEXT("Regional preview could not spawn the regional world"));
-    return;
+    return nullptr;
   }
 
+  Region->bTrainerScene = Trainer.IsValid();
   Region->Assets = Assets;
   if (!Region->SynchronizeSelectedPackage())
   {
     UE_LOG(LogTemp, Error, TEXT("Regional preview terrain binding failed: %s"), *Region->Diagnostic);
-    return;
+    return nullptr;
   }
-  if (FRegionalFlight::Requested())
+  if (Trainer)
   {
-    if (!FRegionalFlight::BindSurroundings(*Region)) return;
-    auto* Aircraft = World.SpawnActor<AFlyingCoreSimAircraftActor>();
+    if (!FRegionalFlight::BindSurroundings(*Region)) return nullptr;
+    auto* Aircraft = World.SpawnActorDeferred<AFlyingCoreSimAircraftActor>(
+      AFlyingCoreSimAircraftActor::StaticClass(), FTransform::Identity);
+    if (!Aircraft) return nullptr;
+    auto* Simulation = Aircraft->FindComponentByClass<UFlyingCoreSimComponent>();
+    Simulation->SetTrainer(Trainer);
+    Aircraft->FinishSpawning(FTransform::Identity);
+    if (!Trainer->Ready())
+    {
+      Aircraft->Destroy();
+      return nullptr;
+    }
     auto* Controller = World.GetFirstPlayerController();
     if (Controller && Aircraft)
     {
       Controller->bAutoManageActiveCameraTarget = false;
       Controller->ClientSetHUD(AFlyingFlightHUD::StaticClass());
       Controller->SetViewTarget(Aircraft);
+      Controller->bShowMouseCursor = false;
       Controller->SetInputMode(FInputModeGameOnly());
       if (APawn* Player = Controller->GetPawn())
       {
@@ -155,7 +169,7 @@ void StartRegionalPreview(UWorld& World)
         Player->SetActorEnableCollision(false);
       }
     }
-    return;
+    return Aircraft;
   }
   const TWeakObjectPtr<UStaticMesh> PreviewTerrain(Terrain);
   World.GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Region, [Region, PreviewTerrain]
@@ -165,7 +179,13 @@ void StartRegionalPreview(UWorld& World)
       FrameRegionalPreview(*Region->GetWorld(), *Region, *Mesh);
     }
   }));
+  return nullptr;
 }
+}
+
+AFlyingCoreSimAircraftActor* FRegionalFlight::Launch(UWorld& World, const TSharedPtr<FRegionalFlight>& Trainer)
+{
+  return StartRegionalPreview(World, Trainer);
 }
 #endif
 
@@ -174,16 +194,24 @@ void AFlyingPilotGameMode::BeginPlay()
   Super::BeginPlay();
 
 #if WITH_EDITOR
-  if (UWorld* World = GetWorld(); World && (FRegionalFlight::Requested() || (World->WorldType == EWorldType::PIE &&
-    FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.enabled")))))
+  if (UWorld* World = GetWorld(); World && (FRegionalFlight::Requested() ||
+      (World->WorldType == EWorldType::PIE && !FParse::Param(FCommandLine::Get(), TEXT("FlightMenu")) &&
+       FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.enabled")))))
   {
-    StartRegionalPreview(*World);
+    StartRegionalPreview(*World, FRegionalFlight::Requested() ? MakeShared<FRegionalFlight>() : TSharedPtr<FRegionalFlight>{});
     return;
   }
 #endif
 
   const UFlyingPresentationSettings* Settings = GetDefault<UFlyingPresentationSettings>();
   if (!Settings->bSpawnDefaultSceneOnBeginPlay || !GetWorld())
+  {
+    return;
+  }
+
+  if (!IsRunningCommandlet() && !IsRunningDedicatedServer() &&
+      !FParse::Param(FCommandLine::Get(), TEXT("SkipFlightMenu")) &&
+      GetWorld()->SpawnActor<AFlyingLocationMenu>())
   {
     return;
   }

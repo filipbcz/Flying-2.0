@@ -497,7 +497,7 @@ void AFlyingCoreSimAircraftActor::DrawTrainerDisplays(const FlightState &Flight,
     else if (Page == P::EnginePage)
     {
       Rect(2, 0, 766, 65, Color(.012f, .055f, .1f));
-      Text(TEXT("LKCTRE    /    ENGINE"), 242, 32, 1.45, White);
+      Text(TEXT("TRAINER    /    ENGINE"), 242, 32, 1.45, White);
       Text(Flight.running ? TEXT("RUN") : TEXT("OFF"), 682, 32, 1.55, Flight.running ? Green : Gold);
       Text(FString::Printf(TEXT("MIX %.0f%%"), 100. * Panel.FuelMixture()), 512, 32, 1.23,
            Panel.FuelMixture() > 0 ? Cyan : Gold);
