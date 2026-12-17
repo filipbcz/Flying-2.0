@@ -1,4 +1,5 @@
 #include "Camera/CameraComponent.h"
+#include "FlightDataPaths.h"
 #include "CanvasItem.h"
 #include "Components/PointLightComponent.h"
 #include "Components/TextRenderComponent.h"
@@ -68,7 +69,7 @@ bool AFlyingCoreSimAircraftActor::LoadTrainer()
   auto *Rain = LoadObject<UMaterialInterface>(
       nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightRunoff.M_FlightRunoff"));
   if (!Rain || !Arc || !Material || !Paint || !Glass || !Screens ||
-      !FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Flying/Shared/trainer.bin"))) ||
+      !FFileHelper::LoadFileToArray(Bytes, *(FlyingData::LibraryRoot() / TEXT("Shared/trainer.bin"))) ||
       Bytes.Num() < 8 || FMemory::Memcmp(Bytes.GetData(), "SKYHAWK5", 8))
     return false;
   ExteriorGlass = Glass;

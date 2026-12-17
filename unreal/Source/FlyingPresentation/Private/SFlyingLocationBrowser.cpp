@@ -1,4 +1,5 @@
 #include "SFlyingLocationBrowser.h"
+#include "FlightDataPaths.h"
 #include "Rendering/DrawElements.h"
 #include "Brushes/SlateDynamicImageBrush.h"
 #include "Styling/CoreStyle.h"
@@ -15,7 +16,7 @@ bool CanUseTrainer(const Location& Airport)
 {
 #if WITH_EDITOR
   return !Airport.scene.empty() &&
-         FPaths::FileExists(FPaths::ProjectSavedDir() / TEXT("Flying/Shared/trainer.bin")) &&
+         FPaths::FileExists(FlyingData::LibraryRoot() / TEXT("Shared/trainer.bin")) &&
          FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/jsb/flight/Release/FlyingFlight.dll")) &&
          FPackageName::DoesPackageExist(TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightSeasonGround"));
 #else

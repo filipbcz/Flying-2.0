@@ -31,3 +31,4 @@ __pycache__/
 # Locally extracted flight materials and private aircraft textures.
 /unreal/Content/Flying/FlightLibrary/
 /.ddc/
+/Flying - Lokality.lnk

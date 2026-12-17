@@ -51,7 +51,7 @@ the compilation phase.
 
 ### Preparing a Czech airport
 
-The editor seeds `unreal/Saved/Flying/Locations/flight.json` from
+The editor seeds `Locations/flight.json` in the active data directory from
 `Tools/WorldIntegration/location_catalog.json`. A package-free entry in
 `flying.locations.v2` represents an available airport. Pressing the download button
 runs `prepare_location.py` in a background process. The airport code is a lookup
@@ -93,14 +93,13 @@ and only then enables flight. Existing installations work offline.
 The menu worker uses Python 3.13 with
 `Tools/WorldIntegration/requirements-scenery.txt`. Set `FLYING_SCENERY_PYTHON`
 to a Python executable or install the environment under
-`.forgemind-tmp/scenery-venv`. The original development environment remains a
-fallback. Run `run_flying.ps1 -CheckOnly` to check the local installation.
+`.forgemind-tmp/scenery-venv`. The checkout setup script installs this environment. Run `run_flying.ps1 -CheckOnly` to check the local installation.
 
 The game also requires the editor modules, JSBSim DLL, common aircraft,
 materials, models and radio sounds. These private assets are provisioned once.
 The existing development build extracts common art from its original authoring
 bundle using `author_flight_library.py`. The runtime loads the shared library
-from `/Game/Flying/FlightLibrary` and `Saved/Flying/Shared`. Each generated
+from `/Game/Flying/FlightLibrary` and `Shared` in the configured data directory. Each generated
 scene has its own files. The worker needs neither a per-airport Unreal asset
 nor a separate Blender or editor process. The on-demand worker runs in the
 Windows editor game build. Shipping distribution remains outside these tests.

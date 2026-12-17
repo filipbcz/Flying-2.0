@@ -1,4 +1,5 @@
 #include "FlyingFlightHUD.h"
+#include "FlightDataPaths.h"
 #include "CesiumGeoreference.h"
 #include "LocationCatalog.h"
 #include "RegionalFlight.h"
@@ -141,7 +142,7 @@ void FRegionalFlight::Transmit(APlayerController &PC)
   {
     TArray<uint8> Buffer;
     if (!FFileHelper::LoadFileToArray(Buffer,
-                                      *(FPaths::ProjectSavedDir() / TEXT("Flying/Shared/COM") / FString::Printf(TEXT("%d.wav"), Word))))
+                                      *(FlyingData::LibraryRoot() / TEXT("Shared/COM") / FString::Printf(TEXT("%d.wav"), Word))))
       return;
     FWaveModInfo InfoWave;
     if (!InfoWave.ReadWaveInfo(Buffer.GetData(), Buffer.Num()) || *InfoWave.pChannels != 1 ||

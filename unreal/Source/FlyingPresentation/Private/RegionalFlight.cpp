@@ -1,4 +1,5 @@
 #include "RegionalFlight.h"
+#include "FlightDataPaths.h"
 #include "CesiumGeoreference.h"
 #include "Camera/CameraActor.h"
 #include "Components/AudioComponent.h"
@@ -213,7 +214,7 @@ void FRegionalFlight::Start(AActor &Owner)
     WriteLine(*Recorder, Sha + TEXT("LKFLT003"));
   }
   Telemetry.Reset(IFileManager::Get().CreateFileWriter(
-      *((bFromMenu ? FPaths::ProjectSavedDir() / TEXT("Flying") : Folder()) /
+      *((bFromMenu ? FlyingData::UserRoot() : Folder()) /
         (bFromMenu ? TEXT("location.csv") : bCheck        ? TEXT("check.csv")
                     : bInputCheck ? (bReplay ? TEXT("input-replay.csv") : TEXT("input.csv"))
                     : bReplay     ? TEXT("replay.csv")

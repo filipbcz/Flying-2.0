@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 import pyproj
 import rasterio
-from fetch_lkctre_region import CACHE, NORTH, SIZE, WEST
 from flight_land_cover import appearance, canopy_layers
 from lkctre_buildings import (
     author_buildings,
@@ -39,12 +38,8 @@ from scipy.spatial import Delaunay
 from shapely import LineString, box, union_all
 from shapely.geometry import shape
 
-DATA = CACHE.parent
-WORLD = DATA / "world"
-WORK = DATA / "flight-bake"
 TILES = [f"{r}{c}" for r in range(5) for c in range(5)]
 SPECIES = ("maize", "rapeseed", "wheat")
-AIRFIELD = box(WEST + 4489, NORTH - 5511, WEST + 5511, NORTH - 4489)
 
 
 # Workers spawned by Windows inherit a read-only job description. The original
@@ -53,8 +48,10 @@ JOB = (
     Path(os.environ["FLYING_SCENE_JOB"]) if os.environ.get("FLYING_SCENE_JOB") else None
 )
 SCENE = json.loads(JOB.read_bytes()) if JOB else None
-GRIDS = DATA / "regional-airport-navigation/grids"
+SIZE = 2000
 if SCENE:
+    DATA = JOB.parent
+    WORLD = DATA / "world"
     WEST, NORTH = SCENE["west"], SCENE["north"]
     CACHE, WORK = JOB.parent / "tiles", JOB.parent / "work"
     GRIDS = JOB.parent.parent / "grids"
@@ -64,6 +61,15 @@ if SCENE:
             for r in SCENE["strips"]
         ]
     )
+else:
+    # Only the historical authoring and replay workflow uses the pilot survey.
+    from fetch_lkctre_region import CACHE, NORTH, WEST
+
+    DATA = CACHE.parent
+    WORLD = DATA / "world"
+    WORK = DATA / "flight-bake"
+    GRIDS = DATA / "regional-airport-navigation/grids"
+    AIRFIELD = box(WEST + 4489, NORTH - 5511, WEST + 5511, NORTH - 4489)
 
 
 def tile_origin(key):

@@ -12,19 +12,18 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $project = Join-Path $root 'unreal\Flying.uproject'
 $editor = Join-Path $UnrealRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
-$catalog = Join-Path $root 'unreal\Saved\Flying\Locations\flight.json'
+. "$PSScriptRoot\flight_paths.ps1"
+$library = Get-FlightLibraryRoot $root
+$catalog = Join-Path (Get-FlightUserRoot $root) 'Locations\flight.json'
 $python = $env:FLYING_SCENERY_PYTHON
 if (!$python) {
     $python = Join-Path $root '.forgemind-tmp\scenery-venv\Scripts\python.exe'
-    if (!(Test-Path -LiteralPath $python)) {
-        $python = Join-Path $root '.forgemind-tmp\lkctre-venv\Scripts\python.exe'
-    }
 }
 foreach ($file in $project, $editor, "$root\unreal\Binaries\Win64\UnrealEditor-FlyingPresentation.dll",
     "$root\.forgemind-tmp\jsb\flight\Release\FlyingFlight.dll",
     "$root\unreal\Content\Flying\FlightLibrary\Flight\M_FlightSeasonGround.uasset",
     "$root\unreal\Content\Flying\FlightLibrary\Flight\Country\SM_WoodSpruce.uasset",
-    "$root\unreal\Saved\Flying\Shared\trainer.bin", "$root\unreal\Saved\Flying\Shared\COM\28.wav") {
+    "$library\Shared\trainer.bin", "$library\Shared\COM\28.wav") {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing shared game asset or executable: $file" }
 }
 if ($RefreshCatalog -or $CheckOnly) {

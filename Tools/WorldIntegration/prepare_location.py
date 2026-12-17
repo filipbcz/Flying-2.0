@@ -43,7 +43,7 @@ def notify(text):
 def bake(job):
     os.environ["FLYING_SCENE_JOB"] = str(job.resolve())
     import numpy as np
-    from lkctre_region import SCENE, WORK, assemble, prepare_tiles, project_esu
+    from flight_region import SCENE, WORK, assemble, prepare_tiles, project_esu
     from prepare_sources import digest
     from runway_scene import mesh
 

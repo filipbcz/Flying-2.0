@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +19,23 @@ from runway_scene import mesh
 
 
 class LocationTests(unittest.TestCase):
+    def test_scene_job_uses_its_own_geometry_and_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp) / "scene.json"
+            save(job, {"west": -510000, "north": -1100000,
+                       "strips": [{"axis": [[-505000, -1105000], [-505500, -1105000]], "width": 20}]})
+            check = """
+import flight_region as region
+import sys
+assert 'fetch_lkctre_region' not in sys.modules
+assert region.tile_origin('44') == (-502000, -1108000)
+assert region.WORK == region.JOB.parent / 'work'
+assert region.CACHE == region.JOB.parent / 'tiles'
+assert region.AIRFIELD.bounds == (-505514, -1105014, -504986, -1104986)
+"""
+            subprocess.run([sys.executable, "-c", check], check=True,
+                           cwd=Path(__file__).parent, env=dict(os.environ, FLYING_SCENE_JOB=str(job)))
+
     def test_seed(self):
         index = read(SEED)
         codes = [p["id"] for p in index["locations"]]

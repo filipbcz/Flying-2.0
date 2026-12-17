@@ -2,16 +2,27 @@
 
 ## Project
 - name: Flying
-- repo: filipbcz/flying
+- repo: filipbcz/Flying-2.0
 - default branch: main
 
-## Task
+## Development
+
+Use the main checkout and the UE 5.8 project under `unreal/Flying.uproject`.
+The flight menu is the normal entry point. Keep individual airports in provider
+data and regression fixtures. Keep downloaded scenery and private aircraft assets
+outside Git. Follow the setup and validation commands in README.md.
+
+## Release candidate acceptance task
+
+The following gate applies when evaluating a release candidate. Keep its checks
+separate from local editor development.
+
 - title: Flying: 30. Execute Release Candidate Acceptance Gate
 - mode: full_auto
 - max iterations: 10
 
-## Current Step Context
-Current implementation step:
+## Release candidate gate scope
+Roadmap step:
 30. Execute Release Candidate Acceptance Gate
 
 Step description and scope:

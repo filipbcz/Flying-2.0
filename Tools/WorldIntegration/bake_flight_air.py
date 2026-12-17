@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
-from lkctre_region import CACHE, NORTH, TILES, WEST, WORK, project_esu, tile_origin
+from flight_region import CACHE, NORTH, TILES, WEST, WORK, project_esu, tile_origin
 from lkctre_roads import load_network
 from rasterio.features import rasterize
 from rasterio.transform import from_origin

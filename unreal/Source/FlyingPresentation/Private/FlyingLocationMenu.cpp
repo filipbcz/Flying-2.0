@@ -1,4 +1,5 @@
 #include "FlyingLocationMenu.h"
+#include "FlightDataPaths.h"
 #include "FlyingFlightHUD.h"
 #include "RegionalFlight.h"
 #include "Kismet/GameplayStatics.h"
@@ -73,7 +74,6 @@ void PrepareFlight(const Catalog& Data, const std::string& Code, Transfer& Progr
   if (Python.IsEmpty())
   {
     Python = Project / TEXT(".forgemind-tmp/scenery-venv/Scripts/python.exe");
-    if (!FPaths::FileExists(Python)) Python = Project / TEXT(".forgemind-tmp/lkctre-venv/Scripts/python.exe");
   }
   const FString Script = Project / TEXT("Tools/WorldIntegration/prepare_location.py");
   if (!FPaths::FileExists(Python) || !FPaths::FileExists(Script))
@@ -277,7 +277,7 @@ void AFlyingLocationMenu::Open()
   FString Index = FPaths::ProjectConfigDir() / TEXT("Locations/catalog.json");
 #if !UE_BUILD_SHIPPING
   if (!FPaths::FileExists(Index))
-    Index = FPaths::ProjectSavedDir() / TEXT("Flying/Locations/flight.json");
+    Index = FlyingData::UserRoot() / TEXT("Locations/flight.json");
   FParse::Value(FCommandLine::Get(), TEXT("FlightCatalog="), Index);
 #endif
 #if WITH_EDITOR
@@ -288,10 +288,7 @@ void AFlyingLocationMenu::Open()
   }
 #endif
   Index = FPaths::ConvertRelativePathToFull(Index);
-  FString Root = FPlatformMisc::GetEnvironmentVariable(TEXT("FLYING_DATA_ROOT"));
-  if (Root.IsEmpty())
-    Root = FPaths::ProjectSavedDir() / TEXT("Flying");
-  Root = FPaths::ConvertRelativePathToFull(Root / TEXT("Locations/installed"));
+  const FString Root = FlyingData::UserRoot() / TEXT("Locations/installed");
   Session->Loading = Async(EAsyncExecution::ThreadPool, [Index, Root] { return ReadLocations(Index, Root); });
 }
 

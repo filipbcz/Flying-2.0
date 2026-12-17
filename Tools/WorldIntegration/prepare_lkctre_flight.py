@@ -3,7 +3,7 @@
 import json
 
 import numpy as np
-from lkctre_region import DATA, WORK, WORLD, assemble, prepare_tiles
+from flight_region import DATA, WORK, WORLD, assemble, prepare_tiles
 from prepare_sources import ROOT, digest
 
 package = DATA / "regional-airport-navigation"

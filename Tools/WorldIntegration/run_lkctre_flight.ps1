@@ -29,7 +29,8 @@ if (!($Direct -or $ColdDark -or $Replay -or $Check -or $MenuCheck -or $Build -or
 }
 $project = Join-Path $root 'unreal\Flying.uproject'
 $editor = Join-Path $UnrealRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
-$python = Join-Path $root '.forgemind-tmp\lkctre-venv\Scripts\python.exe'
+. "$PSScriptRoot\flight_paths.ps1"
+$python = Join-Path $root '.forgemind-tmp\scenery-venv\Scripts\python.exe'
 if (!(Test-Path $python)) { $python = 'python' }
 function Invoke-FlightTool([string]$Tool, [string[]]$Arguments) {
   & $Tool @Arguments
@@ -39,6 +40,37 @@ Push-Location $root
 try {
   $jsb = '.forgemind-tmp\jsb'
   $out = Join-Path $root 'unreal\Saved\LKCTREFlight'
+  $params = @("""$project""",'/Game/Flying/Maps/FlyingStartup','-game','-DisablePlugins=AndroidFileServer',
+    '-NoSaveConfig','-nop4','-NoSplash','-NoEpicPortal','-windowed',"-Stick=$Stick","-Pedals=$Pedals",
+    '-ini:EditorSettings:[/Script/UnrealEd.EditorPerformanceSettings]:bThrottleCPUWhenNotForeground=False')
+  $catalog = Join-Path $root 'unreal\Config\Locations\catalog.json'
+  if (!(Test-Path -LiteralPath $catalog)) { $catalog = Join-Path (Get-FlightUserRoot $root) 'Locations\flight.json' }
+  if ($MenuCheck) {
+    $data = Get-Content -LiteralPath $catalog -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($data.baseUrl -or $data.locations[0].id -ne 'LKCTRE' -or $data.locations[1].id -ne 'LKUO') {
+      throw 'MenuCheck requires the offline LKCTRE and LKUO catalog with local objects.'
+    }
+    $out = Join-Path $root 'unreal\Saved\Automation\Locations'
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $previousRoot = $env:FLYING_DATA_ROOT
+    try {
+      $env:FLYING_DATA_ROOT = Join-Path $root '.forgemind-tmp\location-check'
+      foreach ($phase in 'TestLKUO','TestTrainerMenu') {
+        $log = Join-Path $out "$phase.log"
+        $testArgs = $params + @('-FlightMenu',"-FlightCatalog=""$catalog""","-$phase",'-LocationCaptures',
+          '-NoSound','-RenderOffscreen','-unattended','-ForceRes','-ResX=1440','-ResY=900','-UseFixedTimeStep','-fps=4',
+          '-ExecCmds="Automation RunTests Flying.Presentation.Locations."','-TestExit="Automation Test Queue Empty"',"-abslog=""$log""")
+        $process = Start-Process $editor -WorkingDirectory (Split-Path $project) -ArgumentList $testArgs -WindowStyle Hidden -PassThru
+        if (!$process.WaitForExit(700000)) { throw "Editor still running. See $log" }
+        $report = Get-Content -Raw -LiteralPath $log
+        if ($process.ExitCode -ne 0 -or $report -notmatch 'Location trainer LKCTRE' -or
+            $report -notmatch 'Result=\{Success\} Name=\{OfflineStart\}' -or
+            $report -notmatch 'Result=\{Success\} Name=\{Storage\}') { throw "Location check failed. See $log" }
+        Write-Output "Passed $phase   $log"
+      }
+    } finally { $env:FLYING_DATA_ROOT = $previousRoot }
+    return
+  }
   foreach ($asset in 'Regional','RegionalPreview\LKCTRE') {
     if (!(Test-Path "unreal\Content\Flying\$asset\DA_RegionalWorld.uasset")) {
       throw 'Install the private regional world bundle first.'
@@ -58,22 +90,7 @@ try {
   }
   if ($Build -or $RebakeLandscape) {
     if (!(Test-Path $source)) { throw 'Missing Skyhawk source. See SKYHAWK.md or supply -FetchSources.' }
-    $revision = '570e8115a102df8f877b11e0e59b964ea483e3c0'
-    $archive = "$jsb\src.zip"
-    New-Item -ItemType Directory -Force $jsb | Out-Null
-    if (!(Test-Path $archive)) {
-      throw "Supply the pinned JSBSim archive at $archive (see README)."
-    }
-    if ((Get-FileHash $archive).Hash -ne '70E36A61109DB5A6D506C9D7FD0FEAA7623AC1AECF9F222A636DB1F891FA1616') {
-      throw 'JSBSim archive checksum mismatch'
-    }
-    $src = Join-Path $root "$jsb\jsbsim-$revision"
-    if (!(Test-Path "$src\CMakeLists.txt")) { Invoke-FlightTool tar.exe @('-xf',$archive,'-C',$jsb) }
-    Invoke-FlightTool cmake @('-S',$src,'-B',"$jsb\build",'-DBUILD_PYTHON_MODULE=OFF','-DBUILD_DOCS=OFF',
-      '-DBUILD_JULIA_PACKAGE=OFF','-DBUILD_SHARED_LIBS=OFF','-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DCMAKE_CXX_FLAGS=/MP6 /EHsc')
-    Invoke-FlightTool cmake @('--build',"$jsb\build",'--config','Release','--target','libJSBSim','--parallel','4')
-    Invoke-FlightTool cmake @('-S','core_sim/regional_flight','-B',"$jsb\flight","-DJSB_SOURCE=$src","-DJSB_BUILD=$root\$jsb\build")
-    Invoke-FlightTool cmake @('--build',"$jsb\flight",'--config','Release')
+    & "$PSScriptRoot\build_flight_dynamics.ps1"
     if (!(Test-Path '.forgemind-tmp\managed\world\sources.json')) {
       Invoke-FlightTool $python @("$PSScriptRoot\prepare_sources.py",'.forgemind-tmp\managed\regional-airport-navigation',
         '.forgemind-tmp\managed\world','--profile',"$PSScriptRoot\profiles\lkctre.json",
@@ -126,35 +143,6 @@ try {
       throw 'Flight air grid does not match the terrain. Run bake_flight_air.py.'
     }
   } finally { $grid.Dispose() }
-  $params = @("""$project""",'/Game/Flying/Maps/FlyingStartup','-game','-DisablePlugins=AndroidFileServer',
-    '-NoSaveConfig','-nop4','-NoSplash','-NoEpicPortal','-windowed',"-Stick=$Stick","-Pedals=$Pedals",
-    '-ini:EditorSettings:[/Script/UnrealEd.EditorPerformanceSettings]:bThrottleCPUWhenNotForeground=False')
-  $catalog = Join-Path $root 'unreal\Config\Locations\catalog.json'
-  if (!(Test-Path -LiteralPath $catalog)) { $catalog = Join-Path $root 'unreal\Saved\Flying\Locations\flight.json' }
-  if ($MenuCheck) {
-    $data = Get-Content -LiteralPath $catalog -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($data.baseUrl -or $data.locations[0].id -ne 'LKCTRE' -or $data.locations[1].id -ne 'LKUO') {
-      throw 'MenuCheck requires the offline LKCTRE and LKUO catalog with local objects.'
-    }
-    $previousRoot = $env:FLYING_DATA_ROOT
-    try {
-      $env:FLYING_DATA_ROOT = Join-Path $root '.forgemind-tmp\location-check'
-      foreach ($phase in 'TestLKUO','TestTrainerMenu') {
-        $log = Join-Path $out "$phase.log"
-        $testArgs = $params + @('-FlightMenu',"-FlightCatalog=""$catalog""","-$phase",'-LocationCaptures',
-          '-NoSound','-RenderOffscreen','-unattended','-ForceRes','-ResX=1440','-ResY=900','-UseFixedTimeStep','-fps=4',
-          '-ExecCmds="Automation RunTests Flying.Presentation.Locations."','-TestExit="Automation Test Queue Empty"',"-abslog=""$log""")
-        $process = Start-Process $editor -WorkingDirectory (Split-Path $project) -ArgumentList $testArgs -WindowStyle Hidden -PassThru
-        if (!$process.WaitForExit(700000)) { throw "Editor still running. See $log" }
-        $report = Get-Content -Raw -LiteralPath $log
-        if ($process.ExitCode -ne 0 -or $report -notmatch 'Location trainer LKCTRE' -or
-            $report -notmatch 'Result=\{Success\} Name=\{OfflineStart\}' -or
-            $report -notmatch 'Result=\{Success\} Name=\{Storage\}') { throw "Location check failed. See $log" }
-        Write-Output "Passed $phase   $log"
-      }
-    } finally { $env:FLYING_DATA_ROOT = $previousRoot }
-    return
-  }
   if ($Check -or $Direct -or $ColdDark -or $Replay) {
     $params += '-LKCTREFlight'
   } else {

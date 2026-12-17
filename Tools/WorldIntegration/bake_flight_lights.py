@@ -6,7 +6,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
-from lkctre_region import NORTH, SCENE, TILES, WEST, WORK, project_esu, tile_origin
+from flight_region import NORTH, SCENE, TILES, WEST, WORK, project_esu, tile_origin
 from lkctre_roads import load_network
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
@@ -193,7 +193,7 @@ def bake():
                 f.seek(n * (20 if layer == 0 else 12) + t * 12, 1)
     if SCENE:
         import shapely
-        from lkctre_region import AIRFIELD
+        from flight_region import AIRFIELD
 
         strip = strip[: SCENE["strips"][0]["stations"]]
         away = ~shapely.intersects_xy(AIRFIELD.buffer(12), xy[:, 0, 0], xy[:, 0, 1])

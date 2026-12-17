@@ -7,7 +7,7 @@ import struct
 from pathlib import Path
 
 import numpy as np
-from lkctre_region import (
+from flight_region import (
     AIRFIELD,
     CACHE,
     DATA,
