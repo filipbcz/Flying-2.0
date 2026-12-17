@@ -14,15 +14,10 @@ using namespace flying::locations;
 bool CanUseTrainer(const Location& Airport)
 {
 #if WITH_EDITOR
-  const auto& P = Airport.point;
-  const bool Local = (Airport.id == "LKCTRE" && std::abs(P.lon-16.455475)<.001 && std::abs(P.lat-49.909441)<.001)
-      || (Airport.id == "LKUO" && std::abs(P.lon-16.426389)<.001 && std::abs(P.lat-49.978611)<.001);
-  const FString Folder = FPaths::ProjectSavedDir() / TEXT("LKCTREFlight");
-  return Local && FPaths::FileExists(Folder / TEXT("surface.bin")) &&
-         FPaths::FileExists(Folder / TEXT("trainer.bin")) &&
-         FPaths::FileExists(Folder / TEXT("airspace.bin")) &&
+  return !Airport.scene.empty() &&
+         FPaths::FileExists(FPaths::ProjectSavedDir() / TEXT("Flying/Shared/trainer.bin")) &&
          FPaths::FileExists(FPaths::ProjectDir() / TEXT("../.forgemind-tmp/jsb/flight/Release/FlyingFlight.dll")) &&
-         FPackageName::DoesPackageExist(TEXT("/Game/Flying/RegionalPreview/LKCTRE/DA_RegionalWorld"));
+         FPackageName::DoesPackageExist(TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightSeasonGround"));
 #else
   return false;
 #endif
@@ -160,7 +155,7 @@ public:
       for (int32 I=0; I<static_cast<int32>(Model->Catalog->locations.size()); ++I)
       {
         const auto P = Project(G, Model->Catalog->locations[I].point);
-        if (Model->Visible(I) && FMath::Abs(Mouse.Y-P.Y) < 16 && Mouse.X >= P.X-14 && Mouse.X < P.X+88)
+        if (Model->Visible(I) && FMath::Abs(Mouse.Y-P.Y) < 16 && Mouse.X >= P.X-14 && Mouse.X < P.X + ((Width > 1.4 && I!=Model->Selected && I!=Model->Destination) ? 10 : 88))
         {
           Pick.ExecuteIfBound(I);
           return FReply::Handled();
@@ -277,6 +272,11 @@ public:
         if (!Model->Visible(I) && I != Model->Selected && I != Model->Destination) continue;
         const auto P = Project(G, Entry.point);
         const auto Color = Entry.starts.empty() ? FLinearColor::White : Accent;
+        if (Width > 1.4 && I != Model->Selected && I != Model->Destination)
+        {
+          Box(4, P-FVector2f(3,3),{6,6},Color);
+          continue;
+        }
         TArray<FVector2f> Ring;
         for (int32 J=0; J<=24; ++J)
         {
@@ -520,12 +520,17 @@ void SFlyingLocationBrowser::Details()
     const auto& Point = Airport.starts[View->Start];
     Add(Label(FString::Printf(TEXT("Start   %.4f° N   %.4f° E"),Point.latitude_deg,Point.longitude_deg),11));
     const bool Trainer = CanUseTrainer(Airport);
-    const bool Strip = Trainer && Airport.id == "LKCTRE";
+    const bool Strip = Trainer;
+    if (Airport.detailed && !Trainer)
+    {
+      Add(Label(TEXT("Chybí sdílené modely nebo letový modul. Zkontrolujte instalaci hry."),11,Amber));
+      return;
+    }
     if (Trainer)
       Add(Label(TEXT("Flying Trainer One   ·   JSBSim"),12,Accent,true));
     if (Strip)
     {
-      Add(Label(TEXT("Cvičná dráha 15   ·   neověřená plocha"),11,Amber));
+      Add(Label(TEXT("Cvičná dráha ") + String(Airport.runways).Left(String(Airport.runways).Find(TEXT("/"))) + TEXT("   ·   neověřená plocha"),11,Amber));
       Add(Button(TEXT("Na dráze  ·  rychlý start"),[this]{ View->Mode=LocationMode::Strip; Details(); }, View->Mode==LocationMode::Strip));
       Add(Button(TEXT("Na dráze  ·  ruční start"),[this]{ View->Mode=LocationMode::Cold; Details(); }, View->Mode==LocationMode::Cold));
     }
@@ -559,6 +564,13 @@ void SFlyingLocationBrowser::Details()
       }));
   }
   const auto Request = View->Plan();
+  if (!Request.prepare.empty())
+  {
+    Add(Label(TEXT("Krajina 10 × 10 km  ·  letiště a dráhy\nBudovy, vegetace, silnice a osvětlení"),11));
+    Add(Label(TEXT("První příprava může trvat desítky minut.\nPočítejte s alespoň 10 GB volného místa."),11,Amber));
+    Add(Button(TEXT("Stáhnout a připravit"), [this,Request]{ Prepare.ExecuteIfBound(Request); },true));
+    return;
+  }
   if (Request.gap)
   {
     Add(Label(TEXT("Na trase chybí pokrytí v katalogu. Zvolte jiný cíl nebo místní let."),12,Amber));

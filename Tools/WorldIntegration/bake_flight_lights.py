@@ -6,7 +6,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
-from lkctre_region import NORTH, TILES, WEST, WORK, project_esu, tile_origin
+from lkctre_region import NORTH, SCENE, TILES, WEST, WORK, project_esu, tile_origin
 from lkctre_roads import load_network
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
@@ -191,6 +191,12 @@ def bake():
                 strip = np.fromfile(f, "<f4", 3 * n).reshape(-1, 3, 3)
             else:
                 f.seek(n * (20 if layer == 0 else 12) + t * 12, 1)
+    if SCENE:
+        import shapely
+        from lkctre_region import AIRFIELD
+
+        strip = strip[: SCENE["strips"][0]["stations"]]
+        away = ~shapely.intersects_xy(AIRFIELD.buffer(12), xy[:, 0, 0], xy[:, 0, 1])
     # Keep road lights away from the simulated flight surface and its thresholds.
     along = strip[-1, 1, :2] - strip[0, 1, :2]
     length = np.linalg.norm(along)
@@ -201,6 +207,8 @@ def bake():
         | (delta @ along < -85)
         | (delta @ along > length + 85)
     )
+    if SCENE:
+        safe &= away
     original = safe.copy()
     thin_side_streets(base, safe, minor)
     lights = np.column_stack((base[safe], lamp[safe]))

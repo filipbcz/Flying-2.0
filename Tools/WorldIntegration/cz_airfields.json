@@ -1,0 +1,31 @@
+{
+  "LKCTRE": {
+    "id": "LKCTRE",
+    "name": "Česká Třebová",
+    "lon": 16.45547461738852,
+    "lat": 49.90944142293382,
+    "strips": [
+      {
+        "axis": [
+          [
+            -600592.263366,
+            -1080426.5883
+          ],
+          [
+            -600434.814678,
+            -1080739.173462
+          ]
+        ],
+        "width": 20,
+        "paved": false,
+        "designator": "15/33",
+        "stations": 89,
+        "source": {
+          "url": "https://www.aeroklubceskatrebova.cz/pro-piloty/informace-o-letisti",
+          "sha256": "17f98ee7cd3bfe9c4492f31ccbd3e045b6b59231ff72318cddd8f27ace15ccf6",
+          "geometry": "Derived endpoints from surveyed simulator strip, S-JTSK. Unverified."
+        }
+      }
+    ]
+  }
+}

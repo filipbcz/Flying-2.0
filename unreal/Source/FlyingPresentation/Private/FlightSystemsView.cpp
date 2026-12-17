@@ -31,10 +31,10 @@ float DeckScale(int w, int h)
   return FMath::Min(w / 1140.f, h / 690.f);
 }
 
-UTexture2D *MakeChart()
+UTexture2D *MakeChart(const FString& SceneFolder)
 {
   TArray<uint8> Bytes;
-  if (!FFileHelper::LoadFileToArray(Bytes, *(FolderPath() / TEXT("airspace.bin"))) ||
+  if (!FFileHelper::LoadFileToArray(Bytes, *((SceneFolder.IsEmpty() ? FolderPath() : SceneFolder) / TEXT("airspace.bin"))) ||
       Bytes.Num() != 40 + 5 * 1024 * 1024 || FMemory::Memcmp(Bytes.GetData(), "LKAIR001", 8))
     return nullptr;
   auto *Texture = UTexture2D::CreateTransient(1024, 1024, PF_B8G8R8A8);
@@ -82,7 +82,8 @@ void FRegionalFlight::Transmit(APlayerController &PC)
   const int Speed = FMath::RoundToInt(FVector2D(Weather.wind[0], Weather.wind[1]).Size() * 1.94384);
   const int TenthsKm = FMath::RoundToInt(Weather.visibility / 100.);
   const int Range = TenthsKm / 10;
-  const bool Reverse = Weather.wind[0] * -.839 + Weather.wind[1] * .545 > 0;
+  const double Bearing = FMath::DegreesToRadians(RunwayHeading);
+  const bool Reverse = Weather.wind[0] * FMath::Cos(Bearing) + Weather.wind[1] * FMath::Sin(Bearing) > 0;
   TArray<int> Words;
   auto Digits = [&](int Number, int Width) {
     for (int Place = Width == 3 ? 100 : Width == 2 ? 10 : 1; Place; Place /= 10)
@@ -122,9 +123,12 @@ void FRegionalFlight::Transmit(APlayerController &PC)
   }
   else
   {
-    Words = {23, 11, Reverse ? 25 : 24, 26};
-    RadioMessage =
-        FString::Printf(TEXT("LOCAL   5 BY 5    /    RWY %s   GRASS"), Reverse ? TEXT("33") : TEXT("15"));
+    FString A,B;
+    Runway.Split(TEXT("/"),&A,&B);
+    const FString Active = Reverse ? B : A;
+    Words = {23,11};
+    Digits(FCString::Atoi(*Active),2);
+    RadioMessage = TEXT("LOCAL   5 BY 5    /    RWY ") + Active;
   }
   Channel = Command.com;
   RadioUntil = Steps + 240 * (Info ? 14 : 7);
@@ -137,7 +141,7 @@ void FRegionalFlight::Transmit(APlayerController &PC)
   {
     TArray<uint8> Buffer;
     if (!FFileHelper::LoadFileToArray(Buffer,
-                                      *(FolderPath() / TEXT("COM") / FString::Printf(TEXT("%d.wav"), Word))))
+                                      *(FPaths::ProjectSavedDir() / TEXT("Flying/Shared/COM") / FString::Printf(TEXT("%d.wav"), Word))))
       return;
     FWaveModInfo InfoWave;
     if (!InfoWave.ReadWaveInfo(Buffer.GetData(), Buffer.Num()) || *InfoWave.pChannels != 1 ||
@@ -420,6 +424,7 @@ void AFlyingFlightHUD::LoadCatalogMap(const flying::locations::Catalog& Data, co
 
 const TCHAR* AFlyingFlightHUD::FixName(int Index) const
 {
+  if (!Index && !Departure.IsEmpty()) return *Departure;
   return Index == UE_ARRAY_COUNT(Fix) ? *Destination : Fix[Index];
 }
 
@@ -440,7 +445,7 @@ double AFlyingFlightHUD::DrawChart(float CenterX, float CenterY, float Size)
   };
 
   if (!Chart)
-    Chart = MakeChart();
+    Chart = MakeChart(SceneFolder);
   const double Map = FMath::Max(Z.distance * 2.35, 4500.);
   constexpr double CX = 798, CY = 320;
   const double K = 330. / Map;
@@ -465,7 +470,11 @@ double AFlyingFlightHUD::DrawChart(float CenterX, float CenterY, float Size)
   Text(FMath::Min(CX + 82, X1 + 8), Y1 - 8, FixName(C.waypoint), White, .99);
   const double Ax = CX - Flight.east * K, Ay = CY - Flight.south * K;
   if (FMath::Abs(Ax - CX) < 160 && FMath::Abs(Ay - CY) < 160)
-    Line(Ax - 95 * K, Ay - 147 * K, Ax + 95 * K, Ay + 147 * K, White, 4);
+  {
+    const double Heading=FMath::DegreesToRadians(RunwayHeading);
+    const double DX=FMath::Sin(Heading)*K*RunwayLength*.5, DY=-FMath::Cos(Heading)*K*RunwayLength*.5;
+    Line(Ax-DX,Ay-DY,Ax+DX,Ay+DY,White,4);
+  }
   const double a = FMath::DegreesToRadians(Flight.heading), u = FMath::Sin(a), v = -FMath::Cos(a);
   Line(CX - 11 * u, CY - 11 * v, CX + 14 * u, CY + 14 * v, Aqua, 3);
   Line(CX - 13 * v, CY + 13 * u, CX + 13 * v, CY - 13 * u, Aqua, 3);
@@ -655,7 +664,7 @@ void AFlyingFlightHUD::DrawDeck()
     Info(TEXT("Fuel flow"), ValueWithUnit(Z.flow, TEXT("L/H")));
     Info(TEXT("Thermal"), ValueWithUnit(Z.thermal, TEXT("M/S")));
     Info(TEXT("Terrain turbulence"), ValueWithUnit(Z.wake, TEXT("M/S")));
-    Info(TEXT("Crosswind   RWY 15"), ValueWithUnit(Z.crosswind, TEXT("M/S")));
+    Info(*(TEXT("Crosswind   RWY ") + Runway.Left(2)), ValueWithUnit(Z.crosswind, TEXT("M/S")));
     Info(TEXT("Alpha  /  beta"), FString::Printf(TEXT("%.1f   /   %.1f DEG"), Z.alpha, Z.beta));
     Info(TEXT("Touchdown  /  bounces"), FString::Printf(TEXT("%.1f M/S   /   %.0f"), Z.impact, Z.bounces));
   }

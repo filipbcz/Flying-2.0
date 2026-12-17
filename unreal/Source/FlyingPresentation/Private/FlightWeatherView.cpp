@@ -15,9 +15,9 @@ bool FFlightWeatherView::Initialize(AFlyingRegionalWorld &Region)
       TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst"));
   // The translucent vertex-colour material also supports thin precipitation streaks.
   auto *Drops = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_PropellerArc.M_PropellerArc"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_PropellerArc.M_PropellerArc"));
   auto *Lightning = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_StormBolt.M_StormBolt"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_StormBolt.M_StormBolt"));
   if (!Template || !Drops || !Lightning)
     return false;
   for (TActorIterator<AActor> It(Region.GetWorld()); It; ++It)

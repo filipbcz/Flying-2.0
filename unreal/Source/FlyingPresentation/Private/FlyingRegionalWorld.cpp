@@ -17,6 +17,22 @@
 #include "flying/core_sim/selected_package.hpp"
 #include "flying/geo_terrain/geodesy.hpp"
 
+#if WITH_EDITOR
+#include "Serialization/ArchiveReplaceObjectRef.h"
+
+void UFlyingRegionalWorldAssets::RemapFlightArt(const TMap<UObject*, UObject*>& Art)
+{
+  for (const auto& Entry : Art)
+  {
+    UObject* Asset = Entry.Value;
+    if (!Asset || !Asset->GetPathName().StartsWith(TEXT("/Game/Flying/FlightLibrary/"))) continue;
+    FArchiveReplaceObjectRef<UObject> Remap(Asset, Art, EArchiveReplaceObjectFlags::IgnoreOuterRef |
+                                                      EArchiveReplaceObjectFlags::IgnoreArchetypeRef);
+    Asset->MarkPackageDirty();
+  }
+}
+#endif
+
 AFlyingRegionalWorld::AFlyingRegionalWorld()
 {
   PrimaryActorTick.bCanEverTick = true;
@@ -89,6 +105,11 @@ bool AFlyingRegionalWorld::SynchronizeSelectedPackage()
   ClearMeshes();
   auto& Runtime = flying::core_sim::selected_package_runtime();
   ObservedGeneration = Runtime.generation();
+  if (bCatalogScene)
+  {
+    RegionalFog->SetVisibility(true);
+    return true;
+  }
   try
   {
     const auto& Selected = Runtime.current();
@@ -264,7 +285,7 @@ void AFlyingRegionalWorld::SetDusk(bool bEnabled)
 
 void AFlyingRegionalWorld::UpdateEnvironment()
 {
-  if (MeshComponents.IsEmpty()) return;
+  if (!bCatalogScene && MeshComponents.IsEmpty()) return;
   for (TActorIterator<AActor> It(GetWorld()); It; ++It)
   {
     const UFlyingCoreSimComponent* Sim = It->FindComponentByClass<UFlyingCoreSimComponent>();

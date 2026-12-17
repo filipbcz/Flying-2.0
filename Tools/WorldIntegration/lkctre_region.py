@@ -3,7 +3,9 @@
 import hashlib
 import io
 import json
+import os
 from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pyproj
@@ -34,7 +36,7 @@ from rasterio.windows import Window
 from scipy.interpolate import LinearNDInterpolator
 from scipy.ndimage import maximum_filter
 from scipy.spatial import Delaunay
-from shapely import box
+from shapely import LineString, box, union_all
 from shapely.geometry import shape
 
 DATA = CACHE.parent
@@ -45,12 +47,31 @@ SPECIES = ("maize", "rapeseed", "wheat")
 AIRFIELD = box(WEST + 4489, NORTH - 5511, WEST + 5511, NORTH - 4489)
 
 
+# Workers spawned by Windows inherit a read-only job description. The original
+# survey remains available to the direct, checkpoint-based preview.
+JOB = (
+    Path(os.environ["FLYING_SCENE_JOB"]) if os.environ.get("FLYING_SCENE_JOB") else None
+)
+SCENE = json.loads(JOB.read_bytes()) if JOB else None
+GRIDS = DATA / "regional-airport-navigation/grids"
+if SCENE:
+    WEST, NORTH = SCENE["west"], SCENE["north"]
+    CACHE, WORK = JOB.parent / "tiles", JOB.parent / "work"
+    GRIDS = JOB.parent.parent / "grids"
+    AIRFIELD = union_all(
+        [
+            LineString(r["axis"]).buffer(r["width"] / 2 + 4, cap_style="square")
+            for r in SCENE["strips"]
+        ]
+    )
+
+
 def tile_origin(key):
     return WEST + int(key[1]) * SIZE, NORTH - int(key[0]) * SIZE
 
 
 def project_esu():
-    meta = json.loads((WORLD / "sources.json").read_bytes())
+    meta = SCENE or json.loads((WORLD / "sources.json").read_bytes())
     lon, lat, alt = meta["originLongitudeLatitudeHeight"]
     ecef = pyproj.Transformer.from_crs(4979, 4978, always_xy=True)
     origin = np.array(ecef.transform(lon, lat, alt))
@@ -62,7 +83,7 @@ def project_esu():
             [np.cos(b) * np.cos(a), np.cos(b) * np.sin(a), np.sin(b)],
         ]
     )
-    transform = official_transform(DATA / "regional-airport-navigation/grids")
+    transform = official_transform(GRIDS)
 
     def convert(points):
         llh = transform.transform(*points.T, errcheck=True)
@@ -104,6 +125,7 @@ def inputs():
                 "rail.geojson",
                 "parking.geojson",
                 *LAYERS,
+                *(["power-lines.geojson", "power-masts.geojson"] if SCENE else []),
             ]:
                 record = json.loads((p / (name + ".source")).read_bytes())
                 bounds = "%2C".join(map(str, (x, y - SIZE, x + SIZE, y)))
@@ -119,7 +141,9 @@ def inputs():
                         or not np.allclose(
                             f.bounds, (x, y - SIZE, x + SIZE, y), atol=0.01, rtol=0
                         )
-                        or not np.all((z > 200) & (z < 900))
+                        or not np.all(
+                            (z > (-500 if name == "dmp-ok.tif" else 0)) & (z < 3000)
+                        )
                     ):
                         raise ValueError(
                             f"Invalid raster {key}/{name}: {z.min()} {z.max()}"
@@ -147,7 +171,7 @@ def ground_mesh(key, dem, project):
     for k in (0, 2000):
         line = np.column_stack((edge, np.full_like(edge, k)))
         points = np.vstack((points, line, line[:, ::-1]))
-    if key == "22":
+    if not SCENE and key == "22":
         radius = np.max(abs(points - 1000), axis=1)
         points = points[radius >= 511]
         t = np.arange(489, 1512, 2)
@@ -168,7 +192,7 @@ def ground_mesh(key, dem, project):
     dt = Delaunay(xy)
     tri = dt.simplices
     vertices = project(np.column_stack((xy, z)))
-    if key == "22":
+    if not SCENE and key == "22":
         tri = tri[np.max(abs(points[tri].mean(axis=1) - 1000), axis=1) > 511]
         central = (
             np.load(WORLD / "SM_Terrain_LKCTRE_Detail.npz")["vertices_cm"].reshape(
@@ -355,31 +379,36 @@ def cover(key, p, temp, roads):
         axis = edges[np.argmax(np.linalg.norm(edges, axis=1))]
         parcels.append((label, axis, None, SPECIES[label % 3]))
         field.append((geom, len(field) + 1))
-    ids = burn(field)
-    # Continue the pilot's two boundary crops through the source polygons.
-    # The northern wheat and eastern maize share a single ZABAGED feature.
-    from lkctre_detail import DEFAULT_PROFILE
+    ids = (
+        rasterize(field, out_shape=(4000, 4000), transform=transform, dtype="uint16")
+        if field
+        else np.zeros((4000, 4000), "u2")
+    )
+    if not SCENE:
+        # Continue the pilot's two boundary crops through the source polygons.
+        # The northern wheat and eastern maize share a single ZABAGED feature.
+        from lkctre_detail import DEFAULT_PROFILE
 
-    local = {
-        name: (direction, outline, species)
-        for name, direction, outline, species in DEFAULT_PROFILE.crop_parcels
-    }
-    for idx, (label, _, _, _) in enumerate(list(parcels), 1):
-        if label == 441351507:
-            direction, _, species = local["southeast"]
-            parcels[idx - 1] = (label, direction, None, species)
-        if label == 474880833:
-            d, _, s = local["east"]
-            parcels[idx - 1] = (label, d, None, s)
-            d, outline, s = local["north"]
-            parcels.append((label, d, None, s))
-            a, b = np.array(outline[1:3])
-            rows, cols = np.nonzero(ids == idx)
-            limit = a[0] + (y - 0.5 * (rows + 0.5) - a[1]) * (a[0] - b[0]) / (
-                a[1] - b[1]
-            )
-            wheat = x + 0.5 * (cols + 0.5) < limit
-            ids[rows[wheat], cols[wheat]] = len(parcels)
+        local = {
+            name: (direction, outline, species)
+            for name, direction, outline, species in DEFAULT_PROFILE.crop_parcels
+        }
+        for idx, (label, _, _, _) in enumerate(list(parcels), 1):
+            if label == 441351507:
+                direction, _, species = local["southeast"]
+                parcels[idx - 1] = (label, direction, None, species)
+            if label == 474880833:
+                d, _, s = local["east"]
+                parcels[idx - 1] = (label, d, None, s)
+                d, outline, s = local["north"]
+                parcels.append((label, d, None, s))
+                a, b = np.array(outline[1:3])
+                rows, cols = np.nonzero(ids == idx)
+                limit = a[0] + (y - 0.5 * (rows + 0.5) - a[1]) * (a[0] - b[0]) / (
+                    a[1] - b[1]
+                )
+                wheat = x + 0.5 * (cols + 0.5) < limit
+                ids[rows[wheat], cols[wheat]] = len(parcels)
     houses = burn(from_wkb(json.loads((temp / "masks.json").read_bytes()))).astype(bool)
     forest = mask("forest")
     classes = np.full(ids.shape, MEADOW, dtype="uint8")
@@ -389,6 +418,18 @@ def cover(key, p, temp, roads):
     classes[roads["gravel"] | roads["dirt"]] = TRACK
     classes[roads["asphalt"]] = PAVED
     classes[mask("water")] = WATER
+    if SCENE:
+        for strip in SCENE["strips"]:
+            lane = LineString(strip["axis"]).buffer(
+                strip["width"] / 2, cap_style="flat"
+            )
+            if lane.intersects(box(x, y - 2000, x + 2000, y)):
+                mask_lane = burn([lane]).astype(bool)
+                for layer in roads.values():
+                    layer[mask_lane] = False
+                classes[mask_lane] = PAVED if strip["paved"] else MEADOW
+                roads["asphalt"][mask_lane] = strip["paved"]
+                roads["shoulder"][burn([lane.buffer(4)]).astype(bool)] = True
     ids[classes != FIELD] = 0
     return classes, ids, parcels, houses
 
@@ -413,7 +454,7 @@ def plants(key, p, temp, classes, ids, parcels, houses, roads, ground, f):
     blocked = cells(
         houses | roads["shoulder"] | (classes == PAVED) | (classes == WATER)
     ).any(axis=(1, 3))
-    if key == "22":
+    if not SCENE and key == "22":
         blocked[244:756, 244:756] = True
     forest = middle(classes) == WOOD
     canopy = (
@@ -527,7 +568,11 @@ def landscape(key):
             )
             for target, layer in zip(images, [base, mask, canopy, normal]):
                 target[sl] = layer.transpose(1, 2, 0)
-    if key == "22":
+    if SCENE:
+        from runway_scene import paint
+
+        paint(images, SCENE["strips"], x, y)
+    if not SCENE and key == "22":
         # Match the airfield's original noise and colour at its four borders.
         # Leave roads, roofs and water on their measured alignments.
         row, col = np.ogrid[:4000, :4000]
@@ -554,8 +599,15 @@ def prepare_tiles():
     WORK.mkdir(exist_ok=True)
     records = inputs()
     with ProcessPoolExecutor(3) as pool:
-        list(pool.map(geometry, TILES))
-        list(pool.map(landscape, TILES))
+        for step, label in [
+            (geometry, "Terén a budovy"),
+            (landscape, "Pole, stromy a materiály"),
+        ]:
+            for i, _ in enumerate(pool.map(step, TILES), 1):
+                if os.environ.get("FLYING_PROGRESS"):
+                    from prepare_location import notify
+
+                    notify(f"{label} · {i} / {len(TILES)} dlaždic")
     (WORK / "hashes.json").write_text(json.dumps(records))
 
 
@@ -590,14 +642,19 @@ def assemble(out, sha, terrain, strip):
             f, np.concatenate(vertices), np.concatenate(faces), np.concatenate(coords)
         )
         for mesh in (terrain, strip):
+            if mesh is None:
+                np.array([0, 0], "<u4").tofile(f)
+                continue
             v = mesh["vertices_cm"] / 100
             t = mesh["triangles"]
             np.array([len(v), len(t)], "<u4").tofile(f)
             v.astype("<f4").tofile(f)
             t.astype("<u4").tofile(f)
+        if SCENE:
+            np.asarray(strip["spawn"], "<f8").tofile(f)
     scene = out / "landscape.tmp"
     with scene.open("wb") as f:
-        f.write(b"LKCTRE10")
+        f.write(b"FLYLAND2" if SCENE else b"LKCTRE10")
         f.write(hashlib.sha1(surface.read_bytes()).digest())
         for key, v, t in zip(TILES, vertices, faces):
             temp = WORK / key
@@ -633,6 +690,8 @@ def validate_seams(vertices, coords, terrain):
             b = vertices[i + stride][other[:, axis] == 0]
             if len(a) != 1002 or not np.array_equal(a, b):
                 raise ValueError(f"Terrain seam mismatch at {i} axis {axis}")
+    if terrain is None:
+        return
     rim = vertices[12][np.isclose(np.max(abs(coords[12] - 0.5), axis=1), 0.2555)]
     grid = terrain["vertices_cm"].reshape(512, 512, 3) / 100
     expected = np.vstack([grid[0], grid[-1], grid[1:-1, 0], grid[1:-1, -1]])

@@ -224,14 +224,14 @@ void FFlightLandscape::UpdateLighting(const FVector &Eye, float Elevation, doubl
 
 bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder, const FString &Identity)
 {
-  auto *Template = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/"
+  auto *Template = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/"
                                                                 "M_FlightSeasonGround.M_FlightSeasonGround"));
   auto *Assets = Region.Assets.Get();
   if (!Assets || !Template || !Assets->VegetationMesh || Assets->ManifestSha256 != Identity ||
       Identity.Len() != 64)
     return false;
   auto *Building = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_FlightSeasonHomes.M_FlightSeasonHomes"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightSeasonHomes.M_FlightSeasonHomes"));
   if (Building)
     Facades = UMaterialInstanceDynamic::Create(Building, &Region);
   Models[0] = Assets->GrassMesh;
@@ -253,7 +253,7 @@ bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder,
   uint8 Header[28], Hash[20];
   Data.Serialize(Header, 28);
   FSHA1::HashBuffer(Bytes.GetData(), Bytes.Num(), Hash);
-  if (FMemory::Memcmp(Header, "LKCTRE10", 8) || FMemory::Memcmp(Header + 8, Hash, 20))
+  if (FMemory::Memcmp(Header, Region.bCatalogScene ? "FLYLAND2" : "LKCTRE10", 8) || FMemory::Memcmp(Header + 8, Hash, 20))
     return false;
   TUniquePtr<FArchive> Night(IFileManager::Get().CreateFileReader(*(Folder / TEXT("night.bin"))));
   if (!Night || !Lighting.Load(Region, *Night, Hash) || !Country.Load(Region, Folder, Hash))
@@ -272,17 +272,7 @@ bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder,
     Surface.Serialize(Terrain.Points.GetData(), 12 * N);
     Surface.Serialize(Terrain.Faces.GetData(), 12 * T);
     Surface.Serialize(Terrain.UV.GetData(), 8 * N);
-    // Keep the true, rotated footprint for blending neighbouring catalog cells.
     Boundary.SetNumZeroed(4);
-    for (int32 I=0; I<N; ++I)
-    {
-      const auto UV = Terrain.UV[I];
-      if ((UV.X == 0 || UV.X == 1) && (UV.Y == 0 || UV.Y == 1))
-      {
-        const auto Point = Terrain.Points[I];
-        Boundary[UV.Y == 0 ? int(UV.X) : 3 - int(UV.X)] = FVector2D(Point.X, Point.Y);
-      }
-    }
   }
   Bytes.Empty();
   int32 Start = 0, First = 0, Trees = 0, Plants = 0;
@@ -290,8 +280,22 @@ bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder,
   {
     int32 V = 0, F = 0, Batches = 0;
     Data << V << F << Batches;
-    if (V <= 0 || F <= 0 || Batches < 0 || Batches > 512)
+    if (V <= 0 || F <= 0 || Batches < 0 || Batches > 512 || V > N-Start || F > T-First)
       return false;
+    // UVs restart on each tile. Only the four exterior tiles own the corners
+    // of the full 10 km footprint, in clockwise ESU order.
+    if (Tile == 0 || Tile == 4 || Tile == 20 || Tile == 24)
+    {
+      const int X = Tile % 5 == 4, Y = Tile / 5 == 4;
+      const int Corner = Y ? 3-X : X;
+      for (int32 I = Start; I < Start+V; ++I)
+      {
+        if (Terrain.UV[I].X != X || Terrain.UV[I].Y != Y) continue;
+        const auto Point = Terrain.Points[I];
+        Boundary[Corner] = FVector2D(Point.X, Point.Y);
+        break;
+      }
+    }
     for (int32 I = 0; I < Batches; ++I)
     {
       FSection Houses;
@@ -346,42 +350,50 @@ bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder,
     Start += V;
     First += F;
   }
-  // Bind the original airport assets in place. The runway and detailed
-  // ground use the same local UVs across the 1024 m survey square.
-  auto *Airport = UMaterialInstanceDynamic::Create(Template, &Region);
-  if (!Airport || Lighting.StreetSurfaces.Num() != 25)
-    return false;
-  auto *Profile = Lighting.StreetSurfaces[12]->K2_GetTextureParameterValue(TEXT("StreetFootprints"));
-  if (!Profile)
-    return false;
-  Airport->SetTextureParameterValue(TEXT("StreetFootprints"), Profile);
-  Airport->SetScalarParameterValue(TEXT("ProfileScale"), 1024.f / 2000.f);
-  int Bound = 0;
-  TInlineComponentArray<UStaticMeshComponent *> Components(&Region);
-  for (auto *Part : Components)
+  for (int I=0; I<4; ++I)
   {
-    UStaticMesh *Mesh = Part->GetStaticMesh();
-    if (!Mesh)
-      continue;
-    const auto Name = Mesh->GetFName();
-    if (Name == TEXT("SM_Terrain_LKCTRE_Detail") || Name == TEXT("SM_Runway_LKCTRE"))
-    {
-      Part->SetMaterial(0, Airport);
-      ++Bound;
-    }
-    else if (Name == TEXT("SM_LKCTRE_Buildings"))
-      Part->SetMaterial(0, Facades.Get());
-    else if (auto *PlantGroup = Cast<UHierarchicalInstancedStaticMeshComponent>(Part))
-      for (auto *Model : Models)
-        if (Mesh == Model)
-          AirfieldCrops.Add(PlantGroup);
+    const double Edge = (Boundary[(I+1)%4]-Boundary[I]).Size();
+    if (!(Edge > 9900 && Edge < 10100)) return false;
   }
-  if (Bound != 2 || AirfieldCrops.Num() != 4)
-    return false;
-  Lighting.StreetSurfaces.Add(Airport);
-  Country.Forest(Region, Assets->VegetationMesh, Assets->VegetationInstances);
-  UE_LOG(LogTemp, Display, TEXT("LKCTRE seasonal airport: %d surfaces, %d plant groups, %d trees"), Bound,
-         AirfieldCrops.Num(), Assets->VegetationInstances.Num());
+  if (!Region.bCatalogScene)
+  {
+    // Bind the original airport assets in place. The runway and detailed
+    // ground use the same local UVs across the 1024 m survey square.
+    auto *Airport = UMaterialInstanceDynamic::Create(Template, &Region);
+    if (!Airport || Lighting.StreetSurfaces.Num() != 25)
+      return false;
+    auto *Profile = Lighting.StreetSurfaces[12]->K2_GetTextureParameterValue(TEXT("StreetFootprints"));
+    if (!Profile)
+      return false;
+    Airport->SetTextureParameterValue(TEXT("StreetFootprints"), Profile);
+    Airport->SetScalarParameterValue(TEXT("ProfileScale"), 1024.f / 2000.f);
+    int Bound = 0;
+    TInlineComponentArray<UStaticMeshComponent *> Components(&Region);
+    for (auto *Part : Components)
+    {
+      UStaticMesh *Mesh = Part->GetStaticMesh();
+      if (!Mesh)
+        continue;
+      const auto Name = Mesh->GetFName();
+      if (Name == TEXT("SM_Terrain_LKCTRE_Detail") || Name == TEXT("SM_Runway_LKCTRE"))
+      {
+        Part->SetMaterial(0, Airport);
+        ++Bound;
+      }
+      else if (Name == TEXT("SM_LKCTRE_Buildings"))
+        Part->SetMaterial(0, Facades.Get());
+      else if (auto *PlantGroup = Cast<UHierarchicalInstancedStaticMeshComponent>(Part))
+        for (auto *Model : Models)
+          if (Mesh == Model)
+            AirfieldCrops.Add(PlantGroup);
+    }
+    if (Bound != 2 || AirfieldCrops.Num() != 4)
+      return false;
+    Lighting.StreetSurfaces.Add(Airport);
+    Country.Forest(Region, Assets->VegetationMesh, Assets->VegetationInstances);
+    UE_LOG(LogTemp, Display, TEXT("LKCTRE seasonal airport: %d surfaces, %d plant groups, %d trees"), Bound,
+           AirfieldCrops.Num(), Assets->VegetationInstances.Num());
+  }
   int32 Links = 0;
   *Night << Links;
   if (Links < 1 || Links > 500000 || Night->TotalSize() - Night->Tell() != Links * 20)
@@ -404,7 +416,7 @@ bool FFlightLandscape::Load(AFlyingRegionalWorld &Region, const FString &Folder,
   if (Start != N || First != T || Data.IsError() || !Data.AtEnd() || Night->IsError() || !Night->AtEnd())
     return false;
   UE_LOG(LogTemp, Display,
-         TEXT("LKCTRE static region ready, 25 tiles, %d outer faces, %d trees, "
+         TEXT("Flight static region ready, 25 tiles, %d outer faces, %d trees, "
               "%d plants"),
          T, Trees, Plants);
   return true;

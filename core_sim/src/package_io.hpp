@@ -14,6 +14,11 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#if defined(PLATFORM_WINDOWS) && PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#include <bcrypt.h>
+#pragma comment(lib, "bcrypt.lib")
+#endif
 namespace flying::core_sim::package_io {
 struct JsonValue {
   enum class Type {
@@ -527,6 +532,34 @@ inline std::string sha256_file(const std::filesystem::path& path) {
     throw std::runtime_error("failed to open source file " + path.string());
   }
 
+#if defined(PLATFORM_WINDOWS) && PLATFORM_WINDOWS
+  // CNG streams large scenery through the platform SHA-256 provider. The
+  // portable implementation remains the reference for small files and tools.
+  if (std::filesystem::file_size(path) >= 1024 * 1024) {
+    struct Hash {
+      BCRYPT_HASH_HANDLE handle{};
+      ~Hash() { if (handle) BCryptDestroyHash(handle); }
+    } hash;
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash.handle, nullptr, 0, nullptr, 0, 0) < 0)
+      throw std::runtime_error("Cannot initialize file verification");
+    std::vector<unsigned char> chunk(1024 * 1024);
+    while (input) {
+      input.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+      if (input.gcount() && BCryptHashData(hash.handle, chunk.data(), static_cast<ULONG>(input.gcount()), 0) < 0)
+        throw std::runtime_error("Cannot hash scenery file");
+    }
+    unsigned char bytes[32];
+    if (!input.eof() || BCryptFinishHash(hash.handle, bytes, sizeof(bytes), 0) < 0)
+      throw std::runtime_error("Cannot finish scenery verification");
+    constexpr char digits[] = "0123456789abcdef";
+    std::string hex;
+    for (auto byte : bytes) {
+      hex.push_back(digits[byte >> 4]);
+      hex.push_back(digits[byte & 15]);
+    }
+    return hex;
+  }
+#endif
   Sha256 sha;
   std::array<unsigned char, 8192> buffer{};
   while (input) {

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import math
+import shutil
 
 import tempfile
 from pathlib import Path
@@ -31,6 +32,25 @@ def publish(directory, payload):
     if not destination.exists():
         destination.write_bytes(payload)
     return dict(sha256=digest, bytes=len(payload))
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def publish_file(directory, source, digest):
+    target = directory / digest
+    if not target.is_file() or file_hash(target) != digest:
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+            with source.open("rb") as reader:
+                shutil.copyfileobj(reader, stream, 1024 * 1024)
+        temp = Path(stream.name)
+        if file_hash(temp) != digest:
+            temp.unlink()
+            raise ValueError(f"Source changed while publishing {source.name}")
+        temp.replace(target)
+    return dict(sha256=digest, bytes=target.stat().st_size)
 
 
 def raster_grid(paths):
@@ -64,7 +84,7 @@ def sample_grid(grid, x, y):
             + v * ((1-u)*height[j+1, i] + u*height[j+1, i+1]))
 
 
-def make_tiles(root, manifest, directory, tiles, borders):
+def make_tiles(root, manifest, directory, tiles, borders, rotated=False):
     grid = raster_grid([root / path for path in manifest["files"]
                         if path.startswith("generated/terrain/") and path.endswith("/lod0.npz")])
     transform = official_transform(root / "grids")
@@ -84,6 +104,10 @@ def make_tiles(root, manifest, directory, tiles, borders):
                 lon, lat = np.meshgrid((x*CELLS + np.arange(CELLS+1))/(COLUMNS*CELLS),
                                        (y*CELLS + np.arange(CELLS+1))/(ROWS*CELLS))
                 e, n, _ = transform.transform(lon, lat, np.zeros_like(lat), direction="INVERSE", errcheck=True)
+                if rotated and (e.min() < grid[0][0] or n.min() < grid[1][0] or
+                                e.max() > grid[0][-1] or n.max() > grid[1][-1]):
+                    result.pop()
+                    continue
                 z = sample_grid(grid, e, n)
                 _, _, elevations = transform.transform(e, n, z, errcheck=True)
                 if not np.isfinite(elevations).all():
@@ -112,17 +136,24 @@ def add_region(root, output, catalog, tiles, borders, terrain_only):
         raise ValueError("Online region")
     for path, digest in source["files"].items():
         member = (root / path).resolve()
-        if not member.is_relative_to(root) or hashlib.sha256(member.read_bytes()).hexdigest() != digest:
+        if not member.is_relative_to(root) or file_hash(member) != digest:
             raise ValueError(f"Corrupt source member {path}")
     region = read(root / "region.json")
     if region["regionId"] != source["regionId"] or region["bounds"]["crs"] != "EPSG:4326":
         raise ValueError("Inconsistent region metadata")
     if not {"region.json", "generated/imagery/ortofoto-mips.tif"} <= source["files"].keys():
         raise ValueError("Missing terrain authority")
-    cells = make_tiles(root, source, output, tiles, borders)
+    detailed = "flight/scene.json" in source["files"]
+    cells = make_tiles(root, source, output, tiles, borders, rotated=detailed)
     if terrain_only:
         return
     required = {"region.json", "airports.json", "safe-starts.json", "runway-surfaces.json"}
+    if detailed:
+        required.update("flight/" + name for name in (
+            "scene.json", "sources.json", "surface.bin", "landscape.bin", "night.bin", "country.bin", "airspace.bin"))
+        with (root / "flight/surface.bin").open("rb") as surface:
+            if surface.read(64).decode("ascii") != source["files"]["flight/scene.json"]:
+                raise ValueError("Wrong flight surface identity")
     if not required <= source["files"].keys():
         raise ValueError("Missing airport authority")
     database = read(root / "airports.json")["aerodromes"]
@@ -131,9 +162,15 @@ def add_region(root, output, catalog, tiles, borders, terrain_only):
     for airport in database:
         for runway in airport["runways"]:
             required.update(p["sourceDocument"] for p in runway["provenance"])
+    if detailed:
+        required.update("flight/" + name for name in (
+            "scene.json", "sources.json", "surface.bin", "landscape.bin", "night.bin", "country.bin", "airspace.bin"))
+        with (root / "flight/surface.bin").open("rb") as surface:
+            if surface.read(64).decode("ascii") != source["files"]["flight/scene.json"]:
+                raise ValueError("Wrong flight surface identity")
     if not required <= source["files"].keys():
         raise ValueError("Missing source or runway")
-    files = {path: publish(output, (root / path).read_bytes()) for path in sorted(required)}
+    files = {path: publish_file(output, root / path, source["files"][path]) for path in sorted(required)}
     # Keep an actual terrain sample grid in the CoreSim package as well as a shared tile index.
     origin = database[0]["referencePointWgs84"]
     center = (math.floor(origin["lonDeg"]*COLUMNS), math.floor(origin["latDeg"]*ROWS))

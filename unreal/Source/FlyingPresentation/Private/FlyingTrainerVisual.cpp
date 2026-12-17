@@ -55,20 +55,20 @@ bool AFlyingCoreSimAircraftActor::LoadTrainer()
 {
   TArray<uint8> Bytes;
   auto *Material = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_TrainerCockpit.M_TrainerCockpit"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_TrainerCockpit.M_TrainerCockpit"));
   auto *Paint = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_FlightDayPaint.M_FlightDayPaint"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightDayPaint.M_FlightDayPaint"));
   auto *Glass = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_FlightDayGlass.M_FlightDayGlass"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightDayGlass.M_FlightDayGlass"));
   auto *Screens = LoadObject<UMaterialInterface>(
       nullptr,
-      TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_TrainerLiveDisplays.M_TrainerLiveDisplays"));
+      TEXT("/Game/Flying/FlightLibrary/Flight/M_TrainerLiveDisplays.M_TrainerLiveDisplays"));
   auto *Arc = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_FlightDayArc.M_FlightDayArc"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightDayArc.M_FlightDayArc"));
   auto *Rain = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_FlightRunoff.M_FlightRunoff"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightRunoff.M_FlightRunoff"));
   if (!Rain || !Arc || !Material || !Paint || !Glass || !Screens ||
-      !FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectSavedDir() / TEXT("LKCTREFlight/trainer.bin"))) ||
+      !FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Flying/Shared/trainer.bin"))) ||
       Bytes.Num() < 8 || FMemory::Memcmp(Bytes.GetData(), "SKYHAWK5", 8))
     return false;
   ExteriorGlass = Glass;

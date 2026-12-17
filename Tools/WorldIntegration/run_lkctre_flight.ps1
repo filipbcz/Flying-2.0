@@ -23,6 +23,10 @@ if ($SoundCheck -and !$Check) { throw 'Use -SoundCheck together with -Check.' }
 if ($Profile -and !$Check) { throw 'Use -Profile together with -Check.' }
 if ($Replay -and $Check) { throw 'Choose either replay or check.' }
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
+if (!($Direct -or $ColdDark -or $Replay -or $Check -or $MenuCheck -or $Build -or $RebakeLandscape -or $FetchSources)) {
+  & "$PSScriptRoot\run_flying.ps1" -UnrealRoot $UnrealRoot -Stick $Stick -Pedals $Pedals -StartHour $StartHour -DayRate $DayRate
+  return
+}
 $project = Join-Path $root 'unreal\Flying.uproject'
 $editor = Join-Path $UnrealRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 $python = Join-Path $root '.forgemind-tmp\lkctre-venv\Scripts\python.exe'
@@ -109,6 +113,10 @@ try {
   foreach ($path in $terrainMaterial,$stormMaterial,"$out\landscape.bin","$out\night.bin","$out\airspace.bin","$out\COM\28.wav","$out\country.bin","$flightAssets\Country\SM_WoodSpruce.uasset",$editor,"$jsb\flight\Release\FlyingFlight.dll","$out\surface.bin","$out\trainer.bin","unreal\Binaries\Win64\UnrealEditor-FlyingPresentation.dll") {
     if (!(Test-Path $path)) { throw "$path missing. Run with -Build." }
   }
+  if ($Build -or $RebakeLandscape -or !(Test-Path 'unreal\Saved\Flying\Shared\trainer.bin')) {
+    $cmd = Join-Path $UnrealRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
+    Invoke-FlightTool $cmd @($project,'-run=pythonscript',"-script=$PSScriptRoot\author_flight_library.py",'-unattended','-nop4','-NoSound','-NoSplash','-NullRHI')
+  }
   $grid = [System.IO.File]::OpenRead("$out\airspace.bin")
   try {
     $reader = [System.IO.BinaryReader]::new($grid)
@@ -122,7 +130,7 @@ try {
     '-NoSaveConfig','-nop4','-NoSplash','-NoEpicPortal','-windowed',"-Stick=$Stick","-Pedals=$Pedals",
     '-ini:EditorSettings:[/Script/UnrealEd.EditorPerformanceSettings]:bThrottleCPUWhenNotForeground=False')
   $catalog = Join-Path $root 'unreal\Config\Locations\catalog.json'
-  if (!(Test-Path -LiteralPath $catalog)) { $catalog = Join-Path $root 'unreal\Saved\Flying\Locations\catalog.json' }
+  if (!(Test-Path -LiteralPath $catalog)) { $catalog = Join-Path $root 'unreal\Saved\Flying\Locations\flight.json' }
   if ($MenuCheck) {
     $data = Get-Content -LiteralPath $catalog -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($data.baseUrl -or $data.locations[0].id -ne 'LKCTRE' -or $data.locations[1].id -ne 'LKUO') {
@@ -147,7 +155,7 @@ try {
     } finally { $env:FLYING_DATA_ROOT = $previousRoot }
     return
   }
-  if ($Check -or $Direct -or $ColdDark -or $Replay -or !(Test-Path -LiteralPath $catalog)) {
+  if ($Check -or $Direct -or $ColdDark -or $Replay) {
     $params += '-LKCTREFlight'
   } else {
     $params += '-FlightMenu'

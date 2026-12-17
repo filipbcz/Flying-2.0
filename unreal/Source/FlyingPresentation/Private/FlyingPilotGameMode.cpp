@@ -50,6 +50,38 @@ void FrameRegionalPreview(UWorld& World, AFlyingRegionalWorld& Region, const USt
     Region.GetLoadedMeshCount(), Region.GetVegetationInstanceCount(), Region.GetGrassInstanceCount(), *Camera.ToString());
 }
 
+AFlyingCoreSimAircraftActor* StartTrainer(UWorld& World, const TSharedPtr<FRegionalFlight>& Trainer, AFlyingRegionalWorld* Region)
+{
+  if (!Trainer->BindSurroundings(*Region)) return nullptr;
+  auto* Aircraft = World.SpawnActorDeferred<AFlyingCoreSimAircraftActor>(
+    AFlyingCoreSimAircraftActor::StaticClass(), FTransform::Identity);
+  if (!Aircraft) return nullptr;
+  auto* Simulation = Aircraft->FindComponentByClass<UFlyingCoreSimComponent>();
+  Simulation->SetTrainer(Trainer);
+  Aircraft->FinishSpawning(FTransform::Identity);
+  if (!Trainer->Ready())
+  {
+    Aircraft->Destroy();
+    return nullptr;
+  }
+  auto* Controller = World.GetFirstPlayerController();
+  if (Controller && Aircraft)
+  {
+    Controller->bAutoManageActiveCameraTarget = false;
+    Controller->ClientSetHUD(AFlyingFlightHUD::StaticClass());
+    Controller->SetViewTarget(Aircraft);
+    Controller->bShowMouseCursor = false;
+    Controller->SetInputMode(FInputModeGameOnly());
+    if (APawn* Player = Controller->GetPawn())
+    {
+      Player->DisableInput(Controller);
+      Player->SetActorHiddenInGame(true);
+      Player->SetActorEnableCollision(false);
+    }
+  }
+  return Aircraft;
+}
+
 AFlyingCoreSimAircraftActor* StartRegionalPreview(UWorld& World, const TSharedPtr<FRegionalFlight>& Trainer)
 {
   const FString Marker = FPaths::ProjectDir() / TEXT("../.forgemind-tmp/world-integration/player-preview.asset");
@@ -141,36 +173,7 @@ AFlyingCoreSimAircraftActor* StartRegionalPreview(UWorld& World, const TSharedPt
     return nullptr;
   }
   if (Trainer)
-  {
-    if (!FRegionalFlight::BindSurroundings(*Region)) return nullptr;
-    auto* Aircraft = World.SpawnActorDeferred<AFlyingCoreSimAircraftActor>(
-      AFlyingCoreSimAircraftActor::StaticClass(), FTransform::Identity);
-    if (!Aircraft) return nullptr;
-    auto* Simulation = Aircraft->FindComponentByClass<UFlyingCoreSimComponent>();
-    Simulation->SetTrainer(Trainer);
-    Aircraft->FinishSpawning(FTransform::Identity);
-    if (!Trainer->Ready())
-    {
-      Aircraft->Destroy();
-      return nullptr;
-    }
-    auto* Controller = World.GetFirstPlayerController();
-    if (Controller && Aircraft)
-    {
-      Controller->bAutoManageActiveCameraTarget = false;
-      Controller->ClientSetHUD(AFlyingFlightHUD::StaticClass());
-      Controller->SetViewTarget(Aircraft);
-      Controller->bShowMouseCursor = false;
-      Controller->SetInputMode(FInputModeGameOnly());
-      if (APawn* Player = Controller->GetPawn())
-      {
-        Player->DisableInput(Controller);
-        Player->SetActorHiddenInGame(true);
-        Player->SetActorEnableCollision(false);
-      }
-    }
-    return Aircraft;
-  }
+    return StartTrainer(World,Trainer,Region);
   const TWeakObjectPtr<UStaticMesh> PreviewTerrain(Terrain);
   World.GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(Region, [Region, PreviewTerrain]
   {
@@ -185,7 +188,43 @@ AFlyingCoreSimAircraftActor* StartRegionalPreview(UWorld& World, const TSharedPt
 
 AFlyingCoreSimAircraftActor* FRegionalFlight::Launch(UWorld& World, const TSharedPtr<FRegionalFlight>& Trainer)
 {
-  return StartRegionalPreview(World, Trainer);
+  if (!Trainer || !Trainer->bFromMenu || Trainer->SceneFolder.IsEmpty()) return nullptr;
+  const auto& Selection = flying::core_sim::selected_package_runtime().current();
+  auto* Geo = ACesiumGeoreference::GetDefaultGeoreference(&World);
+  if (!Geo || (Selection.package_location / "flight") != std::filesystem::weakly_canonical(*Trainer->SceneFolder))
+    return nullptr;
+  const FVector Origin(Selection.origin_longitude_deg, Selection.origin_latitude_deg, Selection.origin_height_m);
+  Geo->SetOriginLongitudeLatitudeHeight(Origin);
+  AFlyingRegionalWorld* Region = nullptr;
+  for (TActorIterator<AFlyingRegionalWorld> It(&World); It; ++It)
+  {
+    Region = *It;
+    break;
+  }
+  if (!Region) Region = World.SpawnActor<AFlyingRegionalWorld>();
+  if (!Region) return nullptr;
+
+  Region->bTrainerScene = Region->bCatalogScene = true;
+  auto* Art = NewObject<UFlyingRegionalWorldAssets>(Region);
+  Region->Assets = Art;
+  Art->ManifestSha256 = Trainer->SceneIdentity;
+  Art->OriginLongitudeLatitudeHeight = Origin;
+  auto Mesh = [](const TCHAR* Kind) {
+    return LoadObject<UStaticMesh>(nullptr,*FString::Printf(
+        TEXT("/Game/Flying/FlightLibrary/SM_LKCTRE_%s.SM_LKCTRE_%s"),Kind,Kind));
+  };
+  Art->GrassMesh = Mesh(TEXT("Grass"));
+  Art->VegetationMesh = Mesh(TEXT("Tree"));
+  for (const TCHAR* Kind : {TEXT("Maize"),TEXT("Rapeseed"),TEXT("Wheat")})
+  {
+    auto& Batch = Art->CropBatches.AddDefaulted_GetRef();
+    Batch.Species = FName(Kind);
+    Batch.Mesh = Mesh(Kind);
+  }
+  if (!Region->SynchronizeSelectedPackage()) return nullptr;
+  UE_LOG(LogTemp, Display, TEXT("Catalog scene %s: %.6f N %.6f E  %.1f m, %s"),
+         *Trainer->Departure,Origin.Y,Origin.X,Origin.Z,*Trainer->SceneIdentity);
+  return StartTrainer(World,Trainer,Region);
 }
 #endif
 

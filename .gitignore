@@ -28,4 +28,6 @@ __pycache__/
 # Package-bound terrain and detail previews are installed from private project data.
 /unreal/Content/Flying/Regional/
 /unreal/Content/Flying/RegionalPreview/
+# Locally extracted flight materials and private aircraft textures.
+/unreal/Content/Flying/FlightLibrary/
 /.ddc/

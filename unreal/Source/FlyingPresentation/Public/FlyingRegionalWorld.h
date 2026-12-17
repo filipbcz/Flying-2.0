@@ -34,6 +34,10 @@ public:
   FString PackageId;
   UPROPERTY(EditAnywhere, BlueprintReadOnly, AssetRegistrySearchable, Category="Flying|Regional World")
   FString ManifestSha256;
+#if WITH_EDITOR
+  UFUNCTION(BlueprintCallable, Category="Flying|Authoring")
+  static void RemapFlightArt(const TMap<UObject*, UObject*>& Art);
+#endif
   UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Flying|Regional World")
   FVector OriginLongitudeLatitudeHeight;
   UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Flying|Regional World")
@@ -59,6 +63,7 @@ class FLYINGPRESENTATION_API AFlyingRegionalWorld : public AActor
 public:
   AFlyingRegionalWorld();
   bool bTrainerScene = false;
+  bool bCatalogScene = false;
   TSharedPtr<class FFlightLandscape> FlightLandscape;
   void BeginPlay() override;
   void Tick(float DeltaSeconds) override;

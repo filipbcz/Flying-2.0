@@ -40,13 +40,92 @@ consumers must migrate to the shared selected configuration, not establish selec
 
 ## Flight menu
 
-Open `unreal/Flying.uproject` and play FlyingStartup. In a checkout configured for
-regional preview use `-FlightMenu` to open the menu instead. The editor accepts
-`-FlightCatalog=<absolute path to catalog.json>` or a local repository at
-`unreal/Saved/Flying/Locations`. The Shipping build reads the trusted catalog
-from `Config/Locations` next to the game. Terrain and airport installations live
-under `FLYING_DATA_ROOT/Locations/installed`, with `Saved/Flying` as the default
-data root. Press M to return from a flight.
+Start the local UE 5.8 game with `Tools\WorldIntegration\run_flying.ps1`. Select an
+airport under **Lokality**, choose **Stáhnout a připravit**, then **Vybrat start**.
+Press **M** to return. The first preparation needs network access and can take tens
+of minutes. Reserve at least 10 GB of free space before starting. The local object
+repository and installed copy together used about 4.5–5 GB per test location.
+The worker removes its temporary scene after success. A retry reuses downloaded
+inputs whose URLs and SHA-256 digests still match. An interrupted bake restarts
+the compilation phase.
+
+### Preparing a Czech airport
+
+The editor seeds `unreal/Saved/Flying/Locations/flight.json` from
+`Tools/WorldIntegration/location_catalog.json`. A package-free entry in
+`flying.locations.v2` represents an available airport. Pressing the download button
+runs `prepare_location.py` in a background process. The airport code is a lookup
+key. Service URLs and the executable come from local code and configuration.
+The worker keeps progress and diagnostics next to the index in `.progress`
+and `.log` files. The menu installs the resulting package, verifies SHA-256,
+and only then enables flight. Existing installations work offline.
+
+* `cz_sources.py` selects takeoff and landing axes from [ČÚZK ZABAGED layer 85](https://ags.cuzk.gov.cz/arcgis/rest/services/ZABAGED_POLOHOPIS/MapServer/85).
+  The initial list includes 93 airports in that layer and one local field.
+  Add a missing field or replace a local record in `cz_airfields.json` and
+  run `run_flying.ps1 -RefreshCatalog -CheckOnly`. Each strip needs its two
+  endpoints in EPSG 5514, width in metres, surface flag, designators in axis order,
+  number of sampled stations and provenance. Refresh retains published packages.
+  Only sites with usable geometry qualify for this workflow.
+* Each 10 km square comprises 25 tiles. Each tile uses DMR 5G, two DMP
+  rasters, orthophoto, INSPIRE buildings, ZABAGED building footprints, roads,
+  vegetation, agricultural parcels, water, rail, parking and power infrastructure.
+  The orthophoto informs classification and map imagery. The 3D terrain uses
+  generated seasonal materials. Source credits and digests travel with the scene.
+  Missing coverage, including near a national border, can block preparation.
+* The same runway axes drive ground markings, vegetation clearance and JSBSim
+  contacts. The primary strip in the source record supplies the training start
+  and simulated edge lights. Mapped strips are unverified. Simulated markings,
+  traffic, crops and lighting are illustrative. No operational or navigation
+  approval is implied.
+* The selected package supplies the origin, contact surface, 3D landscape,
+  local weather grid, map, road lights and country objects. A local flight starts
+  on the primary strip or 450 m above the field. The simulator uses detailed
+  scenery for the departure area. Beyond it, connected installed elevation
+  and imagery cells supply the route terrain. Select the destination as departure
+  to load its detailed landscape. Full-detail scene switching in flight remains open.
+* Additional countries need a registered provider in `prepare_location.py`,
+  a verified datum transformation and normalized source layers. The current
+  implementation uses Czech geodata and S-JTSK throughout the tile compiler.
+
+### Shared local prerequisites
+
+The menu worker uses Python 3.13 with
+`Tools/WorldIntegration/requirements-scenery.txt`. Set `FLYING_SCENERY_PYTHON`
+to a Python executable or install the environment under
+`.forgemind-tmp/scenery-venv`. The original development environment remains a
+fallback. Run `run_flying.ps1 -CheckOnly` to check the local installation.
+
+The game also requires the editor modules, JSBSim DLL, common aircraft,
+materials, models and radio sounds. These private assets are provisioned once.
+The existing development build extracts common art from its original authoring
+bundle using `author_flight_library.py`. The runtime loads the shared library
+from `/Game/Flying/FlightLibrary` and `Saved/Flying/Shared`. Each generated
+scene has its own files. The worker needs neither a per-airport Unreal asset
+nor a separate Blender or editor process. The on-demand worker runs in the
+Windows editor game build. Shipping distribution remains outside these tests.
+
+### Verification
+
+Run `python Tools/WorldIntegration/test_location_generation.py` with the scenery
+environment for offline source, pagination, archive, runway and progress tests.
+For an isolated Unreal test, set `FLYING_DATA_ROOT` to a test directory, use
+`-game -FlightMenu -FlightCatalog=<absolute index path>` and run the
+`Flying.Presentation.Locations.` automations. Use a disposable local index
+with the desired airport first and `-TestPrepareScene` to exercise preparation,
+installation and a manual ground start. This test downloads data if needed.
+Repeat with the installed data for an offline start. Storage tests corrupt
+temporary copies of a terrain cell and the lighting layer to check repair.
+
+For the local LKCTRE and LKUO regression fixture use
+`run_lkctre_flight.ps1 -MenuCheck`. This checks route coverage, the flight
+between the airports, trainer controls and repeated menu returns.
+See the [trainer controls](../Tools/WorldIntegration/TRAINER.md).
+
+### Existing offline repositories
+
+The v1 catalog remains readable for previously prepared CoreSim terrain
+packages. The following publication workflow applies to those repositories.
 
 Generate the repository on a data preparation machine with the regional pipeline
 dependencies and existing installed regions. Use a fresh output directory for
@@ -71,31 +150,6 @@ and streams the surrounding elevation and imagery from installed cells, includin
 those supplied by other regions. An airborne departure with a destination starts
 on the initial bearing to that airport. Airport ground eligibility still requires
 the verified contact surface.
-
-With the local LKCTRE training assets and DLL present, the editor uses the same
-Flying Trainer One for LKCTRE and LKUO. Catalog selection and route coverage
-are checked first. The training surface has its own managed manifest and is
-validated independently against the detailed scene. The two optional LKCTRE
-strip starts explicitly select the experimental simulator surface. They do
-not change the catalog's ground eligibility. LKUO remains airborne only.
-
-Within the detailed mesh the resident contact triangles take precedence.
-Outside it the trainer queries the same verified elevation triangles used by
-the streamed imagery. A terrain gap ends a flight. GPS overlays the local chart
-on the installed catalog previews. M reloads the level to release aircraft,
-weather, audio and streamed terrain. Other regions retain the normal CoreSim
-catalog path. See the [trainer controls](../Tools/WorldIntegration/TRAINER.md).
-
-Run `Tools\WorldIntegration\run_lkctre_flight.ps1 -MenuCheck` with the private
-two-location offline catalog to test the crossing and repeated M returns.
-This uses a separate store in `.forgemind-tmp/location-check`. Both this store
-and the actual installed data stay outside Git.
-
-For an isolated test run, point `FLYING_DATA_ROOT` at a new temporary directory,
-start UnrealEditor with `-game -FlightCatalog=<path> -ExecCmds="Automation RunTests Flying.Presentation.Locations." -TestExit="Automation Test Queue Empty"`.
-The storage test checks interruption, repair and coverage gaps. For the private
-two-airport catalog with LKCTRE first, add `-TestLKUO` to fly through to LKUO.
-Use `-LocationCaptures` for screenshots.
 
 ## Focused verification
 

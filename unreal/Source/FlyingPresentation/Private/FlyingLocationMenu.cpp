@@ -28,6 +28,19 @@ struct FLoadResult
   std::shared_ptr<Catalog> Data;
   FString Status;
 };
+double SceneDepth(const TArray<FVector2D>& Boundary, const FVector& PositionCm)
+{
+  if (Boundary.Num() != 4) return -1.;
+  const FVector2D Local(PositionCm.X*.01, PositionCm.Y*.01);
+  double Inside = 1.e9;
+  for (int Edge=0; Edge<4; ++Edge)
+  {
+    const FVector2D Direction = Boundary[(Edge+1)%4] - Boundary[Edge];
+    Inside = FMath::Min(Inside,FVector2D::CrossProduct(Direction.GetSafeNormal(),Local-Boundary[Edge]));
+  }
+  return Inside;
+}
+
 struct FCellMesh
 {
   TArray<FVector> Vertices, Normals;
@@ -52,6 +65,48 @@ FLoadResult ReadLocations(const FString& Index, const FString& Root)
   }
 }
 
+#if WITH_EDITOR
+void PrepareFlight(const Catalog& Data, const std::string& Code, Transfer& Progress)
+{
+  const FString Project = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT(".."));
+  FString Python = FPlatformMisc::GetEnvironmentVariable(TEXT("FLYING_SCENERY_PYTHON"));
+  if (Python.IsEmpty())
+  {
+    Python = Project / TEXT(".forgemind-tmp/scenery-venv/Scripts/python.exe");
+    if (!FPaths::FileExists(Python)) Python = Project / TEXT(".forgemind-tmp/lkctre-venv/Scripts/python.exe");
+  }
+  const FString Script = Project / TEXT("Tools/WorldIntegration/prepare_location.py");
+  if (!FPaths::FileExists(Python) || !FPaths::FileExists(Script))
+    throw std::runtime_error("Missing scenery generator. Check FLYING_SCENERY_PYTHON.");
+  const FString Index(Data.indexPath.c_str());
+  const FString State = Index + TEXT(".progress");
+  IFileManager::Get().Delete(*State, false, true);
+  const FString Args = FString::Printf(TEXT("-u -X utf8 \"%s\" %s --index \"%s\""), *Script, UTF8_TO_TCHAR(Code.c_str()), *Index);
+  Progress.preparing = true;
+  auto Process = FPlatformProcess::CreateProc(*Python, *Args, false, true, true, nullptr, 0, *Project, nullptr);
+  if (!Process.IsValid()) throw std::runtime_error("Cannot launch scenery generator.");
+  while (FPlatformProcess::IsProcRunning(Process))
+  {
+    if (Progress.cancel)
+    {
+      FPlatformProcess::TerminateProc(Process, true);
+      break;
+    }
+    FPlatformProcess::Sleep(.2f);
+  }
+  FPlatformProcess::WaitForProc(Process);
+  int32 Result = -1;
+  FPlatformProcess::GetProcReturnCode(Process, &Result);
+  FPlatformProcess::CloseProc(Process);
+  if (Result || Progress.cancel)
+  {
+    FString Diagnostic;
+    FFileHelper::LoadFileToString(Diagnostic,*State);
+    throw std::runtime_error(TCHAR_TO_UTF8(*Diagnostic.Left(240)));
+  }
+}
+#endif
+
 FLoadResult InstallLocations(std::shared_ptr<const Catalog> Data, Plan Request, std::shared_ptr<Transfer> Progress)
 {
   auto Next = std::make_shared<Catalog>(*Data);
@@ -59,6 +114,19 @@ FLoadResult InstallLocations(std::shared_ptr<const Catalog> Data, Plan Request, 
   bool bInstalled = false;
   try
   {
+#if WITH_EDITOR
+    if (!Request.prepare.empty())
+    {
+      const auto Code = Request.prepare;
+      PrepareFlight(*Data,Code,*Progress);
+      Next = std::make_shared<Catalog>(Catalog::load(Data->indexPath,Data->root));
+      const auto Found = std::find_if(Next->locations.begin(),Next->locations.end(),
+          [&](const Location& Item) { return Item.id == Code; });
+      if (Found == Next->locations.end() || Found->scene.empty()) throw std::runtime_error("Missing generated scene");
+      Request = Next->plan(*Found);
+      Data = Next;
+    }
+#endif
     Data->install(Request, *Progress);
     bInstalled = true;
   }
@@ -125,18 +193,9 @@ FCellMesh MakeTile(const Catalog& Data, Cell Key, FMatrix EcefToWorld, const TAr
         FVector VertexCm(EcefToWorld.TransformPosition(FVector(Position.x, Position.y, Position.z)));
         // Fade the lower resolution grid under the actual rotated outline. The inner
         // area has no duplicate faces and the short overlap hides T-junctions.
-        double Inside = -1.;
-        if (Boundary.Num() == 4)
-        {
-          Inside = 1.e9;
-          const FVector2D Local(VertexCm.X*.01, VertexCm.Y*.01);
-          for (int Edge=0; Edge<4; ++Edge)
-          {
-            const FVector2D Direction = Boundary[(Edge+1)%4] - Boundary[Edge];
-            Inside = FMath::Min(Inside, FVector2D::CrossProduct(Direction.GetSafeNormal(), Local - Boundary[Edge]));
-          }
+        const double Inside = SceneDepth(Boundary, VertexCm);
+        if (!Boundary.IsEmpty())
           VertexCm.Z -= FMath::Clamp((Inside+10.)/26.,0.,1.) * 900.;
-        }
         Hidden.Add(Inside > 12.);
         Mesh.Vertices.Add(VertexCm);
         const FColor Srgb(Vertex.red, Vertex.green, Vertex.blue, 255);
@@ -166,6 +225,7 @@ struct FLocationSession
   std::shared_ptr<const Catalog> Data;
   std::shared_ptr<Transfer> Progress;
   uint64 Bytes = 0;
+  double NextStatus = 0;
   TFuture<FLoadResult> Loading;
   std::map<Cell, TFuture<FCellMesh>> Pending;
   std::map<Cell, UProceduralMeshComponent*> Loaded;
@@ -217,8 +277,15 @@ void AFlyingLocationMenu::Open()
   FString Index = FPaths::ProjectConfigDir() / TEXT("Locations/catalog.json");
 #if !UE_BUILD_SHIPPING
   if (!FPaths::FileExists(Index))
-    Index = FPaths::ProjectSavedDir() / TEXT("Flying/Locations/catalog.json");
+    Index = FPaths::ProjectSavedDir() / TEXT("Flying/Locations/flight.json");
   FParse::Value(FCommandLine::Get(), TEXT("FlightCatalog="), Index);
+#endif
+#if WITH_EDITOR
+  if (!FPaths::FileExists(Index) && !FParse::Value(FCommandLine::Get(),TEXT("FlightCatalog="),Index))
+  {
+    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Index),true);
+    IFileManager::Get().Copy(*Index,*(FPaths::ProjectDir() / TEXT("../Tools/WorldIntegration/location_catalog.json")),false);
+  }
 #endif
   Index = FPaths::ConvertRelativePathToFull(Index);
   FString Root = FPlatformMisc::GetEnvironmentVariable(TEXT("FLYING_DATA_ROOT"));
@@ -267,6 +334,18 @@ void AFlyingLocationMenu::Tick(float DeltaSeconds)
   }
   else if (Session->Progress)
   {
+    if (Session->Progress->preparing)
+    {
+      FString Status;
+      if (Session->NextStatus <= FPlatformTime::Seconds())
+      {
+        Session->NextStatus = FPlatformTime::Seconds() + 1.;
+        if (!FFileHelper::LoadFileToString(Status,*(FString(Session->Data->indexPath.c_str())+TEXT(".progress"))))
+          Status = TEXT("Připravuji zdroje letiště…");
+        Browser->Status(Status.Left(240),true);
+      }
+      return;
+    }
     const double Fraction = double(Session->Progress->completed.load()) / FMath::Max<uint64>(Session->Bytes, 1);
     Browser->Status(FString::Printf(TEXT("Stahuji a ověřuji data   ·   %.0f %%"), Fraction * 100), true);
   }
@@ -283,7 +362,7 @@ void AFlyingLocationMenu::StartFlight(int32 Airport, int32 Start, int32 Mode, in
   const auto Coverage = Data->plan(Item, TargetAirport, Position{Point.longitude_deg, Point.latitude_deg});
   const bool bTrainingStrip = Mode == LocationMode::Strip || Mode == LocationMode::Cold;
   if (Coverage.gap || Coverage.bytes || (TargetAirport && TargetAirport->starts.empty()) ||
-      (bTrainingStrip && (!CanUseTrainer(Item) || Item.id != "LKCTRE")))
+      ((bTrainingStrip || Item.detailed) && !CanUseTrainer(Item)))
   {
     Browser->Status(TEXT("Start nebo trasa nejsou dostupné. Zkontrolujte data lokality."), false);
     return;
@@ -326,6 +405,12 @@ void AFlyingLocationMenu::StartFlight(int32 Airport, int32 Start, int32 Mode, in
     auto Trainer = MakeShared<FRegionalFlight>();
     Trainer->bFromMenu = true;
     Trainer->Departure = UTF8_TO_TCHAR(Item.id.c_str());
+    Trainer->SceneFolder = (Data->root / Item.package / "flight").c_str();
+    Trainer->SceneIdentity = UTF8_TO_TCHAR(Item.scene.c_str());
+    Trainer->RunwayLength = Item.length;
+    Trainer->RunwayHeading = Point.true_heading_deg;
+    const auto Strip = Item.runways.substr(0,Item.runways.find(','));
+    Trainer->Runway = UTF8_TO_TCHAR(Strip.c_str());
     Trainer->bColdStart = Mode == LocationMode::Cold;
     auto& Route = Trainer->Route;
     Route.airborne = !bTrainingStrip;
@@ -439,14 +524,20 @@ void AFlyingLocationMenu::Stream()
   const Position Here = At(0);
   const auto Key = Here.cell();
   const auto& Data = *Session->Data;
-  if (!Data.installed.contains(Key))
+  auto InScene = [&](double Seconds)
+  {
+    return Session->Trainer && SceneDepth(Session->Trainer->Boundary,
+        Geo->TransformEarthCenteredEarthFixedPositionToUnreal(Snapshot.EcefPositionMeters +
+           Snapshot.EcefVelocityMetersPerSecond * Seconds)) >= 0;
+  };
+  if (!Data.installed.contains(Key) && !InScene(0))
   {
     Session->ReturnMessage = TEXT("Let dosáhl hranice nainstalovaného terénu.");
     ReturnToMenu();
     return;
   }
   if (Session->BoundaryNotice)
-    Session->BoundaryNotice->SetVisibility(Data.covered(Here, At(45)) ? EVisibility::Collapsed
+    Session->BoundaryNotice->SetVisibility((InScene(45) || Data.covered(Here, At(45))) ? EVisibility::Collapsed
                                                                       : EVisibility::HitTestInvisible);
 
   const auto Ahead = At(25).cell();

@@ -20,7 +20,7 @@ File parse_file(const JsonValue& value)
   const auto hash = require_string(object, "sha256", "file");
   const auto bytes = require_number(object, "bytes", "file");
   require_valid(hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == std::string::npos &&
-                    bytes > 0 && bytes <= 1024. * 1024 * 1024 && std::floor(bytes) == bytes,
+                    bytes > 0 && bytes <= 8. * 1024 * 1024 * 1024 && std::floor(bytes) == bytes,
                 "Invalid file metadata");
   return {hash, static_cast<std::uintmax_t>(bytes)};
 }
@@ -77,10 +77,13 @@ Catalog Catalog::load(const fs::path& index, const fs::path& destination)
 {
   Catalog result;
   result.root = destination;
+  result.indexPath = index;
   result.source = index.parent_path() / "objects";
   const auto json = JsonParser(read_text_file(index)).parse();
   const auto& data = as_object(json, "catalog");
-  require_valid(require_string(data, "schema", "catalog") == "flying.locations.v1", "Unsupported catalog");
+  const auto schema = require_string(data, "schema", "catalog");
+  const bool detailed = schema == "flying.locations.v2";
+  require_valid(detailed || schema == "flying.locations.v1", "Unsupported catalog");
   result.url = require_string(data, "baseUrl", "catalog");
   require_valid(result.url.empty() || result.url.starts_with("https://"), "Expected HTTPS source");
   if (result.url.ends_with('/'))
@@ -128,9 +131,26 @@ Catalog Catalog::load(const fs::path& index, const fs::path& destination)
                       require_string(object, "package", "location"),
                       {require_number(object, "lon", "location"), require_number(object, "lat", "location")},
                       {}};
-    require_valid(ids.insert(location.id).second &&
-                      result.packages.at(location.package).cells.contains(location.point.cell()),
-                  "Location missing terrain or duplicate code");
+    location.detailed = detailed;
+    const auto cell = location.point.cell();
+    require_valid(ids.insert(location.id).second, "Duplicate airport");
+    if (detailed && location.package.empty())
+    {
+      require_valid(location.id.size() >= 3 && location.id.size() <= 8 &&
+                        location.id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") == std::string::npos,
+                    "Invalid airport code");
+    }
+    else
+    {
+      const auto& pkg = result.packages.at(location.package);
+      require_valid(pkg.cells.contains(cell), "Location missing terrain");
+      if (detailed)
+      {
+        for (auto file : {"scene.json","sources.json","surface.bin","landscape.bin","night.bin","country.bin","airspace.bin"})
+          require_valid(pkg.files.contains(std::string("flight/") + file), "Incomplete 3D flight scene");
+        location.scene = pkg.files.at("flight/scene.json").hash;
+      }
+    }
     result.locations.push_back(std::move(location));
   }
   require_valid(!result.locations.empty(), "No locations");
@@ -156,6 +176,15 @@ void Catalog::scan()
     {
       core_sim::SelectedPackageRuntime inspector;
       inspector.select(root, hash, hash);
+      if (package.files.contains("flight/scene.json"))
+      {
+        const auto json = JsonParser(read_text_file(root / hash / "install-manifest.json")).parse();
+        const auto& manifest = as_object(json,"manifest");
+        const auto& files = require_object(manifest,"files","manifest");
+        for (const auto& [name,file] : package.files)
+          if (name != "install-manifest.json")
+            require_valid(require_string(files,name,"manifest") == file.hash, "Flight file identity mismatch");
+      }
       package.starts = inspector.current().locations;
     }
     catch (const std::exception&)
@@ -167,6 +196,28 @@ void Catalog::scan()
   for (auto& location : locations)
   {
     location.starts.clear();
+    if (location.package.empty()) continue;
+    if (!location.scene.empty() && !packages.at(location.package).starts.empty())
+    {
+      try
+      {
+        const auto scene = JsonParser(read_text_file(root / location.package / "flight/scene.json")).parse();
+        const auto& info = as_object(scene,"scene");
+        require_valid(location.id == require_string(info,"id","scene"), "Wrong airport in scene");
+        const auto& strip = as_object(require_array(info,"strips","scene").at(0),"runway");
+        const auto& axis = require_array(strip,"axis","runway");
+        const auto& a = as_array(axis.at(0),"threshold");
+        const auto& b = as_array(axis.at(1),"threshold");
+        location.length = std::hypot(b.at(0).number-a.at(0).number,b.at(1).number-a.at(1).number);
+        require_valid(location.length > 80 && location.length < 5000 && location.runways.starts_with(
+            require_string(strip,"designator","strip")), "Invalid flight runway");
+      }
+      catch (const std::exception&)
+      {
+        packages.at(location.package).starts.clear();
+        continue;
+      }
+    }
     for (const auto& start : packages.at(location.package).starts)
     {
       if (start.aerodrome_id != location.id || !start.selectable)
@@ -212,6 +263,11 @@ bool Catalog::covered(Position point, Position end) const
 Plan Catalog::plan(const Location& location, const Location* destination, std::optional<Position> start) const
 {
   Plan result;
+  if (location.package.empty() || (destination && destination->package.empty()))
+  {
+    result.prepare = location.package.empty() ? location.id : destination->id;
+    return result;
+  }
   if (destination)
   {
     result.cells = route(start.value_or(location.point), destination->point);
@@ -238,7 +294,7 @@ Plan Catalog::plan(const Location& location, const Location* destination, std::o
 
 void Catalog::install(const Plan& request, Transfer& transfer) const
 {
-  require_valid(!request.gap, "Incomplete coverage");
+  require_valid(!request.gap && request.prepare.empty(), "Incomplete coverage");
   fs::create_directories(root);
   require_valid(fs::space(root).available >= request.bytes, "Not enough disk space");
   for (auto cell : request.cells)

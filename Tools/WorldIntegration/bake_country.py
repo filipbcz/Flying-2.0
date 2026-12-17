@@ -8,9 +8,11 @@ from pathlib import Path
 
 import numpy as np
 from lkctre_region import (
+    AIRFIELD,
     CACHE,
     DATA,
     NORTH,
+    SCENE,
     TILES,
     WEST,
     WORK,
@@ -37,6 +39,8 @@ AREA = box(WEST + 6, NORTH - 9994, WEST + 9994, NORTH - 6)
 STRIP = LineString([(WEST + 4800, NORTH - 4660), (WEST + 5200, NORTH - 5340)]).buffer(
     80
 )
+if SCENE:
+    STRIP = AIRFIELD.buffer(15)
 KINDS = [
     "Car0",
     "Car1",
@@ -295,6 +299,19 @@ def grid():
     crs = Transformer.from_crs(4326, 5514, always_xy=True)
 
     def nav(name):
+        if SCENE:
+            seen = set()
+            for key in TILES:
+                for f in json.loads((CACHE / key / (name + ".geojson")).read_bytes())[
+                    "features"
+                ]:
+                    ident = f["properties"]["fid_zbg"]
+                    if ident not in seen:
+                        seen.add(ident)
+                        g = shape(f["geometry"]).intersection(AREA)
+                        if not g.is_empty:
+                            yield g, f["properties"]
+            return
         src = DATA / "regional-airport-navigation/navigation" / (name + ".geojson")
         for f in json.loads(src.read_bytes())["features"]:
             g = transform(crs.transform, shape(f["geometry"])).intersection(AREA)
@@ -456,7 +473,7 @@ def bake():
     if (
         not np.all(np.isfinite(result))
         or not counts["traffic"]
-        or not counts["tractors"]
+        or (not SCENE and not counts["tractors"])
     ):
         raise ValueError("Incomplete rural scene")
     with (OUT / "country.tmp").open("wb") as stream:

@@ -16,12 +16,15 @@ struct FRegionalFlight
 #endif
   bool Ready() const { return Model && !bFinished; }
   bool bFromMenu = false, bColdStart = false;
-  FString Departure, Destination;
+  FString Departure, Destination, SceneFolder;
+  FString Runway = TEXT("15/33");
+  double RunwayHeading = 146.979216, RunwayLength = 350.;
   FVector2D TargetLonLat{};
   FlightRoute Route{};
   TFunction<bool(double,double,double&)> CatalogHeight;
   TArray<FVector2D> Boundary;
-  static bool BindSurroundings(AFlyingRegionalWorld &Region);
+  FString SceneIdentity;
+  bool BindSurroundings(AFlyingRegionalWorld &Region);
   ~FRegionalFlight();
   void Start(AActor &Owner);
   void Tick(AActor &Owner, double Delta, FFlyingCoreSimStateSnapshot &Snapshot,

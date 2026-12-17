@@ -50,7 +50,7 @@ bool FRegionalFlight::Requested()
 bool FRegionalFlight::BindSurroundings(AFlyingRegionalWorld &Region)
 {
   Region.FlightLandscape = MakeShared<FFlightLandscape>();
-  if (!Region.FlightLandscape->Load(Region, Folder(), Identity()))
+  if (!Region.FlightLandscape->Load(Region, bFromMenu ? SceneFolder : Folder(), bFromMenu ? SceneIdentity : Identity()))
   {
     UE_LOG(LogTemp, Error, TEXT("Cannot load matching 10 km flight landscape and surface"));
     Region.FlightLandscape.Reset();
@@ -97,10 +97,10 @@ void FRegionalFlight::Start(AActor &Owner)
     Finish(false);
     return;
   }
-  const FString Sha = Identity();
+  const FString Sha = bFromMenu ? SceneIdentity : Identity();
   char Error[512]{};
   Model = Open(TCHAR_TO_UTF8(*(Root / TEXT("core_sim/jsbsim"))),
-               TCHAR_TO_UTF8(*(Folder() / TEXT("surface.bin"))), TCHAR_TO_UTF8(*Sha), Error);
+               TCHAR_TO_UTF8(*((bFromMenu ? SceneFolder : Folder()) / TEXT("surface.bin"))), TCHAR_TO_UTF8(*Sha), Error);
   if (!Model)
   {
     UE_LOG(LogTemp, Error, TEXT("Flight model error %s"), UTF8_TO_TCHAR(Error));
@@ -213,7 +213,8 @@ void FRegionalFlight::Start(AActor &Owner)
     WriteLine(*Recorder, Sha + TEXT("LKFLT003"));
   }
   Telemetry.Reset(IFileManager::Get().CreateFileWriter(
-      *(Folder() / (bFromMenu ? TEXT("location.csv") : bCheck        ? TEXT("check.csv")
+      *((bFromMenu ? FPaths::ProjectSavedDir() / TEXT("Flying") : Folder()) /
+        (bFromMenu ? TEXT("location.csv") : bCheck        ? TEXT("check.csv")
                     : bInputCheck ? (bReplay ? TEXT("input-replay.csv") : TEXT("input.csv"))
                     : bReplay     ? TEXT("replay.csv")
                                   : TEXT("last.csv")))));
@@ -458,7 +459,7 @@ void FRegionalFlight::Tick(AActor &Owner, double Delta, FFlyingCoreSimStateSnaps
   if (bFinished && bFromMenu) return;
   if (bFinished)
   {
-    GEngine->AddOnScreenDebugMessage(401, 1, FColor::Yellow, TEXT("LKCTRE   Flight ended   |   R   Restart"));
+    GEngine->AddOnScreenDebugMessage(401, 1, FColor::Yellow, TEXT("Flight ended   |   R   Restart"));
     if (PC->WasInputKeyJustPressed(EKeys::R))
       PC->ConsoleCommand(TEXT("RestartLevel"));
     return;
@@ -1010,6 +1011,10 @@ void FRegionalFlight::Tick(AActor &Owner, double Delta, FFlyingCoreSimStateSnaps
     static const TCHAR *Presets[] = {TEXT("CLEAR"), TEXT("SCATTERED"), TEXT("RAIN"), TEXT("FOG"),
                                      TEXT("STORM"), TEXT("SHOWERS"),   TEXT("SNOW")};
     HUD->Departure = Departure;
+    HUD->SceneFolder = SceneFolder;
+    HUD->Runway = Runway;
+    HUD->RunwayHeading = RunwayHeading;
+    HUD->RunwayLength = RunwayLength;
     HUD->Destination = Destination;
     HUD->bMovingMap = bMovingMap || (bCheck && Steps == 240 * 96);
     HUD->SystemPage = SystemPage;

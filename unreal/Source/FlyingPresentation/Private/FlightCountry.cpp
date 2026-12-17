@@ -15,7 +15,7 @@ UStaticMesh *Kit(const TCHAR *Name)
 {
   return LoadObject<UStaticMesh>(
       nullptr,
-      *FString::Printf(TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/Country/SM_%s.SM_%s"), Name, Name));
+      *FString::Printf(TEXT("/Game/Flying/FlightLibrary/Flight/Country/SM_%s.SM_%s"), Name, Name));
 }
 template <typename T> T *Batch(AActor &Owner, UStaticMesh *Mesh, int Range, bool Shadows = false)
 {
@@ -140,7 +140,7 @@ bool FFlightCountry::Load(AActor &Owner, const FString &Folder, const uint8 *Sur
     Foliage[I]->SetScalarParameterValue(TEXT("Species"), I + 1.f);
   }
   auto *Mist = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_PropellerArc.M_PropellerArc"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_PropellerArc.M_PropellerArc"));
   if (!Mist)
     return false;
   Plumes = NewObject<UProceduralMeshComponent>(&Owner);

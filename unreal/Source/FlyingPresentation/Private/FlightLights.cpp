@@ -70,8 +70,8 @@ struct FFixtures
 UMaterialInstanceDynamic *Beacon(AActor &Owner, float Power, bool bStreet = false)
 {
   auto *Template = LoadObject<UMaterialInterface>(
-      nullptr, bStreet ? TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_StreetLamp.M_StreetLamp")
-                       : TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_FlightBeacon.M_FlightBeacon"));
+      nullptr, bStreet ? TEXT("/Game/Flying/FlightLibrary/Flight/M_StreetLamp.M_StreetLamp")
+                       : TEXT("/Game/Flying/FlightLibrary/Flight/M_FlightBeacon.M_FlightBeacon"));
   if (!Template)
     return nullptr;
   auto *Instance = UMaterialInstanceDynamic::Create(Template, &Owner);
@@ -157,7 +157,7 @@ bool FGroundLights::Load(AActor &Region, FArchive &Data, const uint8 *SurfaceHas
   if (Count < 1 || Count > 50000 || Rows < 2 || Rows > 1000 || Data.TotalSize() < 36 + 24 * Count + 36 * Rows)
     return false;
   auto *Post = LoadObject<UMaterialInterface>(
-      nullptr, TEXT("/Game/Flying/RegionalPreview/LKCTRE/Flight/M_TrainerCockpit.M_TrainerCockpit"));
+      nullptr, TEXT("/Game/Flying/FlightLibrary/Flight/M_TrainerCockpit.M_TrainerCockpit"));
   StreetPower = Beacon(Region, 0, true);
   StripPower = Beacon(Region, 0);
   if (!Post || !StreetPower.IsValid() || !StripPower.IsValid())
@@ -196,6 +196,7 @@ bool FGroundLights::Load(AActor &Region, FArchive &Data, const uint8 *SurfaceHas
     const FVector Up(0, 0, 43);
     if (I > 0 && I < Rows - 1)
     {
+      if (Rows > 60 && I % 7 != 0) continue;
       const auto Out = (Right - Left).GetSafeNormal() * 52.;
       SideLights.Glow(Left - Out + Up, FColor(255, 240, 201, 59));
       SideLights.Glow(Right + Out + Up, FColor(255, 240, 201, 59));
@@ -216,8 +217,8 @@ bool FGroundLights::Load(AActor &Region, FArchive &Data, const uint8 *SurfaceHas
     Ends[I] = Approach[I].Create(Region, StripPower.Get());
     Reds[I] = Stop[I].Create(Region, StripPower.Get());
   }
-  UE_LOG(LogTemp, Display, TEXT("LKCTRE lights ready, %d street lamps, %d edge and 14 threshold lights"),
-         Count, (Rows - 2) * 2);
+  UE_LOG(LogTemp, Display, TEXT("Flight lights ready, %d street lamps, %d edge and 14 threshold lights"),
+         Count, (Rows > 60 ? (Rows - 2)/7 : Rows - 2) * 2);
   return !Data.IsError();
 }
 

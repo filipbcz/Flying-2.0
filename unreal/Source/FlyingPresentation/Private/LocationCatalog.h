@@ -38,6 +38,9 @@ struct Location
   std::string id, name, runways, package;
   Position point;
   std::vector<core_sim::PilotScenarioLocation> starts;
+  std::string scene;
+  bool detailed = false;
+  double length = 0.;
 };
 struct Plan
 {
@@ -45,15 +48,17 @@ struct Plan
   std::set<Cell> cells;
   std::uintmax_t bytes = 0;
   bool gap = false;
+  std::string prepare;
 };
 struct Transfer
 {
   std::atomic_uint64_t completed = 0;
   std::atomic_bool cancel = false;
+  std::atomic_bool preparing = false;
 };
 struct Catalog
 {
-  fs::path source, root;
+  fs::path source, root, indexPath;
   std::string url;
   std::map<Cell, File> tiles;
   std::map<std::string, Package> packages;

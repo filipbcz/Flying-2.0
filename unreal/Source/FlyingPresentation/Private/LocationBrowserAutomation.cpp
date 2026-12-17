@@ -5,6 +5,7 @@
 #include "FlyingLocationMenu.h"
 #include "FlyingFlightHUD.h"
 #include "FlyingRegionalWorld.h"
+#include "FlightLandscape.h"
 #include "InputKeyEventArgs.h"
 #include "LocationCatalog.h"
 #include <fstream>
@@ -65,6 +66,11 @@ bool FFlyingLocationStorageTest::RunTest(const FString& Parameters)
     if (!Data.url.empty())
       return true;
     const auto& First = Data.locations.front();
+    if (First.package.empty())
+    {
+      TestTrue(TEXT("Provider location requires preparation"), Data.plan(First).prepare == First.id && First.starts.empty());
+      return true;
+    }
     const auto All = Data.plan(First);
     Plan Partial;
     Partial.cells.insert(*All.cells.begin());
@@ -86,6 +92,16 @@ bool FFlyingLocationStorageTest::RunTest(const FString& Parameters)
     Data.install(Data.plan(First), Progress);
     Data.scan();
     TestFalse(TEXT("Resumed installation has a start"), First.starts.empty());
+    if (!First.scene.empty())
+    {
+      const auto SceneFile = Data.root / First.package / "flight/night.bin";
+      std::ofstream(SceneFile,std::ios::binary) << "damaged";
+      Data.scan();
+      TestTrue(TEXT("Damaged lighting blocks the whole scene"), First.starts.empty());
+      Data.install(Data.plan(First),Progress);
+      Data.scan();
+      TestFalse(TEXT("Complete scene repair"),First.starts.empty());
+    }
     const auto& Tile = Data.tiles.at(*All.cells.begin());
     std::ofstream(Data.root / "tiles" / Tile.hash, std::ios::binary) << "damaged";
     Data.scan();
@@ -93,7 +109,7 @@ bool FFlyingLocationStorageTest::RunTest(const FString& Parameters)
     Data.install(Data.plan(First), Progress);
     Data.scan();
     TestTrue(TEXT("Repair and idempotent install"), Data.plan(First).bytes == 0 && !First.starts.empty());
-    if (Data.locations.size() > 1)
+    if (Data.locations.size() > 1 && !Data.locations[1].package.empty())
     {
       const auto& Next = Data.locations[1];
       const auto Combined = Data.plan(First, &Next);
@@ -228,6 +244,7 @@ class FCheckLocationStart : public IAutomationLatentCommand
   FAutomationTestBase& Test;
   double Deadline = FPlatformTime::Seconds() + 300;
   int LastStage = -1;
+  const bool bPrepare = FParse::Param(FCommandLine::Get(),TEXT("TestPrepareScene"));
   const bool bCrossing = FParse::Param(FCommandLine::Get(), TEXT("TestLKUO"));
   int32 Stage = 0;
   bool bCaptured = false;
@@ -241,7 +258,7 @@ public:
     if (LastStage != Stage)
     {
       LastStage = Stage;
-      Deadline = FPlatformTime::Seconds() + 300.;
+      Deadline = FPlatformTime::Seconds() + (bPrepare && Stage == 1 ? 3000. : 300.);
     }
     if (FPlatformTime::Seconds() > Deadline)
     {
@@ -258,6 +275,15 @@ public:
                             TEXT("Ústí nad Orlicí\nLKUO  ·  Ke stažení"),
                             TEXT("Stáhnout chybějící data"),
                             TEXT("Zahájit let")};
+    if (bPrepare && Stage == 2)
+    {
+      if (auto Button = FindButton(Window,TEXT("Na dráze  ·  ruční start")))
+      {
+        Button->SimulateClick();
+        Stage=5;
+      }
+      return false;
+    }
     if (!bCrossing && Stage == 2)
       Stage = 5;
     if (Stage < 6)
@@ -305,6 +331,38 @@ public:
       return false;
     TArray<UProceduralMeshComponent*> Meshes;
     Menu->GetComponents(Meshes);
+    if (bPrepare)
+    {
+      auto* HUD = Cast<AFlyingFlightHUD>(World->GetFirstPlayerController()->GetHUD());
+      if (!HUD || Sim->GetCurrentSnapshot().StepIndex < 300) return false;
+      if (Stage == 6)
+      {
+        Test.TestTrue(TEXT("Installed scene uses the prepared local runway"), Sim->UsesTrainer() &&
+           !HUD->SceneFolder.IsEmpty() && HUD->Flight.runway && HUD->Flight.wow && !HUD->Flight.running &&
+           FMath::Abs(FMath::FindDeltaAngleDegrees(HUD->RunwayHeading, double(HUD->Flight.heading))) < 3.);
+        TActorIterator<AFlyingRegionalWorld> Region(World);
+        if (!Region || !Region->FlightLandscape || Region->FlightLandscape->Boundary.Num()!=4)
+        {
+          Test.AddError(TEXT("Missing full flight footprint"));
+          return true;
+        }
+        const auto& Corners = Region->FlightLandscape->Boundary;
+        for (int I=0; I<4; ++I)
+          Test.TestTrue(TEXT("Detail covers full 10 km side"), (Corners[I]-Corners[(I+1)%4]).Size() > 9900.);
+        Test.AddInfo(FString::Printf(TEXT("Prepared %s on runway %s, heading %.2f"), *HUD->Departure,*HUD->Runway,HUD->Flight.heading));
+        World->GetFirstPlayerController()->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),EKeys::C,IE_Pressed,FPlatformTime::Cycles64()));
+        ++Stage;
+        return false;
+      }
+      if (Stage == 7)
+      {
+        if (!HUD->bExterior || Sim->GetCurrentSnapshot().SimulationTimeSeconds < 7.) return false;
+        FScreenshotRequest::RequestScreenshot(TEXT("PreparedRunway.png"),true,false);
+        ++Stage;
+        return false;
+      }
+      return !FScreenshotRequest::IsScreenshotRequested();
+    }
     if (bCrossing && Stage < 8)
     {
       const auto* Geo = ACesiumGeoreference::GetDefaultGeoreference(World);

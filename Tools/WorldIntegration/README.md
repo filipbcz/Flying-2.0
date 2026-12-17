@@ -1,4 +1,8 @@
-# Package-bound regional world checkpoint
+# Flying world integration
+
+For ordinary flights, use `run_flying.ps1`. See the [flight menu and local scenery worker](../../docs/scenario-installed-packages.md#flight-menu) for setup, source coverage, airport selection and offline operation.
+
+## Original regional world checkpoint
 
 The canonical startup map, Blueprint and baseline material are preserved. This correction extends the saved terrain checkpoint with installed road/water surfaces, 6,941 forest instances, a three-LOD canopy mesh, wind audio, weather visibility fog and day/dusk lighting. It is not complete regional-world or Shipping acceptance.
 
@@ -55,8 +59,8 @@ Source URLs and digests are cached in `.forgemind-tmp/managed/lkctre-10km`.
 ```powershell
 # Rebuild from source and run all three graphical tests
 .\Tools\WorldIntegration\run_lkctre_flight.ps1 -Build -Check
-# Open the locations menu when a local catalog is available
-.\Tools\WorldIntegration\run_lkctre_flight.ps1
+# Open the locations menu
+.\Tools\WorldIntegration\run_flying.ps1
 # Verify both menu flights and the terrain crossing using an isolated installation
 .\Tools\WorldIntegration\run_lkctre_flight.ps1 -MenuCheck
 # Direct training flight on runway 15
@@ -71,7 +75,7 @@ at `.forgemind-tmp/jsb/src.zip`. The build verifies the archive digest before ex
 Keep the source archive, private survey data, generated files and DLL local. Rebuild after
 changing the aircraft, C++ code or regional data. The launcher uses UnrealEditor.exe
 in game mode. The menu uses the [local catalog and terrain store](../../docs/scenario-installed-packages.md#flight-menu).
-Without a catalog the launcher retains the direct training start. A direct flight
+The first menu launch seeds the airport list. A direct flight
 starts with the engine off, brakes set and 40% flaps.
 Use `-ColdDark` for the manual start. The [LKCTRE trainer guide](TRAINER.md)
 covers the four F7 pages, control sequence, reference conditions and checks.

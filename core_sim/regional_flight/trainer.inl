@@ -96,7 +96,7 @@ void localWind(FlightWeather &w, int ticks, int season)
     vertical -= rotor;
   }
   w.wind[2] -= vertical;
-  z.crosswind = w.wind[1] * std::cos(146.979216 / deg) - w.wind[0] * std::sin(146.979216 / deg);
+  z.crosswind = w.wind[1] * std::cos(ground->heading / deg) - w.wind[0] * std::sin(ground->heading / deg);
   sim.GetWinds()->SetWindNED(w.wind[0] / ft, w.wind[1] / ft, w.wind[2] / ft);
 }
 

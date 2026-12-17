@@ -50,6 +50,10 @@ struct Surface final : FGGroundCallback
   static constexpr int width = 500;
   std::vector<std::vector<unsigned>> bins{width * width};
   unsigned runwayStart{};
+  // Old survey files have no spawn record. Location files carry an explicit
+  // wheel position and true heading in the same tangent frame as their mesh.
+  double heading = 146.979216, spawnX = -161 * std::sin(heading * 3.141592653589793 / 180),
+         spawnY = 161 * std::cos(heading * 3.141592653589793 / 180);
   static int cell(double x)
   {
     return std::clamp(int(250 + x / 40), 0, width - 1);
@@ -69,11 +73,17 @@ struct Surface final : FGGroundCallback
       read(xyz, 3);
       *v = Vec(xyz[0], xyz[1], xyz[2]);
     }
+    bool hasSpawn = false;
     for (int layer = 0; layer < 3; layer++)
     {
       unsigned size[2];
       read(size, 2);
       const unsigned start = vertices.size(), first = faces.size();
+      if (layer == 1 && !size[0] && !size[1])
+      {
+        hasSpawn = true;
+        continue;
+      }
       if (size[0] > 4000000 || size[1] > 8000000 || !size[1])
         throw std::runtime_error("Invalid mesh size");
       if (layer == 2)
@@ -97,6 +107,14 @@ struct Surface final : FGGroundCallback
           for (int x = cell(std::min({a.x, b.x, c.x})); x <= cell(std::max({a.x, b.x, c.x})); ++x)
             bins[y * width + x].push_back(i);
       }
+    }
+    if (hasSpawn)
+    {
+      read(&spawnX, 1);
+      read(&spawnY, 1);
+      read(&heading, 1);
+      if (!(std::abs(spawnX) < 8000 && std::abs(spawnY) < 8000 && heading >= 0 && heading < 360))
+        throw std::runtime_error("Invalid runway spawn record");
     }
   }
   Sample sample(double x, double y) const
@@ -169,9 +187,9 @@ struct Flight
     auto terrain = std::make_unique<Surface>(surface, sha);
     ground = terrain.get();
     readAir(surface);
-    constexpr double heading = 146.979216;
+    const double heading = ground->heading;
     double rad = heading * 3.141592653589793 / 180;
-    double x = -161 * sin(rad), y = 161 * cos(rad);
+    const double x = ground->spawnX, y = ground->spawnY;
     auto s = ground->sample(x, y);
     if (!s.runway)
       throw std::runtime_error("Spawn outside strip");
